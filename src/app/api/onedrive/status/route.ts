@@ -3,6 +3,7 @@ import { requireAdmin } from '@/lib/adminAuth';
 import { getConnectionStatus, getReceiptsConfig, isConfigured } from '@/lib/msgraph';
 import { branchOptions, listRecentReceiptFiles } from '@/lib/receiptIngest';
 import { getMirrorState, mirrorEnv } from '@/lib/bookingMirrorSync';
+import type { BookingMirrorState } from '@/types';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -17,7 +18,7 @@ export async function GET(req: Request) {
     getReceiptsConfig(),
     branchOptions(),
     listRecentReceiptFiles(30).catch(() => []),
-    getMirrorState().catch(() => ({})),
+    getMirrorState().catch((): BookingMirrorState => ({})),
   ]);
   const safeCfg = { ...cfg } as Partial<typeof cfg>;
   delete safeCfg.deltaLinks;
