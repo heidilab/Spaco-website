@@ -22,7 +22,7 @@ import { salesCategoryBreakdown, countsForFinance, branchKey as branchKeyOf } fr
 import { bookingTransactions } from './salesRecord';
 import { commissionForBooking, adminDiscountAmount } from './bookingMoney';
 import { reconcileKpayFees, kpayFeeOf } from './kpayReconcile';
-import { channelIdLabel, sanitizeChannelRegistry, type ChannelDef } from './marketingChannels';
+import { channelIdLabel, sanitizeChannelRegistry, defaultChannelRegistry, type ChannelDef } from './marketingChannels';
 import { loadAllVenuesServer } from './venueRegistryServer';
 import { loadAddOnConfigServer } from './addOnConfigServer';
 import type { BookingRecord, CommissionRule, OneDriveBookingMirrorTarget, BookingMirrorState, BookingMirrorMonthState } from '@/types';
@@ -77,11 +77,14 @@ async function loadKpayStatements(): Promise<StoredKpayStatement[]> {
   } catch { return []; }
 }
 
-async function loadChannelRegistry(): Promise<ChannelDef[] | null> {
+// Falls back to the built-in registry (行家, Reubird, …) — a bare `null`
+// made channelIdLabel print the raw id, so her Source column read
+// 'agent' instead of 行家.
+async function loadChannelRegistry(): Promise<ChannelDef[]> {
   try {
     const snap = await adminDb.doc('site_content/channels').get();
-    return snap.exists ? sanitizeChannelRegistry(snap.data()?.items) : null;
-  } catch { return null; }
+    return (snap.exists ? sanitizeChannelRegistry(snap.data()?.items) : null) || defaultChannelRegistry();
+  } catch { return defaultChannelRegistry(); }
 }
 
 /** Bookings of one branch between two dates that count for the books. */

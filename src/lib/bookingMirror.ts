@@ -546,7 +546,11 @@ export function toMirrorBooking(
     cats: derived.cats,
     memberDiscount: -((b.promoDiscount || 0) + (b.pointsDiscount || 0)),
     cardFee: Math.round(derived.txs.reduce((s, t) => s + (t.surcharge || 0), 0) * 100) / 100,
-    txs: derived.txs.map((t) => ({ date: t.date, method: t.method, amount: t.amount })),
+    // Amount column = money that actually arrived, surcharge included —
+    // the figure she reconciles against the bank / KPay statement. The
+    // surcharge itself is also shown once in 信用卡手續費, so her Total
+    // (D..K) + deposit still equals the payments.
+    txs: derived.txs.map((t) => ({ date: t.date, method: t.method, amount: Math.round((t.amount + (t.surcharge || 0)) * 100) / 100 })),
     dr,
     source,
     returnedDeposit: typeof refund?.amount === 'number' ? refund.amount : null,

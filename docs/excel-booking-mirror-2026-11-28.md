@@ -24,7 +24,7 @@ header and 「Total Expenses:」:
 | 信用卡手續費 (J) | card surcharge the customer paid |
 | 加時/罰款 (K) | extensions + forfeited deposit |
 | Total (L) | `=SUM(D:K)` — her own formula style |
-| Date / Payment Methods / Amount (M–O) | one line per payment (`bookingTransactions`), her spelling 『Kpay』『FPS』 |
+| Date / Payment Methods / Amount (M–O) | one line per payment (`bookingTransactions`), her spelling 『Kpay』『FPS』; Amount is the gross received, card surcharge included (what the statement shows) |
 | Total (P) | `=SUM(O7:O8)` when a booking has several payments |
 | Vendor / Amount (Q/R) | the booking's own DR lines: channel commission, 『Kpay』 (actual from the statement) or 『Kpay (est.)』, 折扣優惠 |
 | Source (S) | marketing channel label |
@@ -88,5 +88,16 @@ entry. Preview includes `isTest` bookings (same as the finance pages).
 - Her A-column date format and merged-cell borders are whatever the
   template rows carry; inserted rows inherit the row above.
 - Verified against the real CWB / TST 2026-2027 workbooks offline (layout
-  detection, placement). Live Graph writes verified on the test site only
-  once Heidi points a branch at a COPY workbook and presses 預覽 → 立即鏡像.
+  detection, placement). Live Graph writes verified 2026-11-29 on the
+  test site against the COPY `Financial/For Test/(CWB)2026-2027 Financial
+  Master.xlsx`: 10 NOV-2026 bookings written with ids, merges, `=SUM`
+  formulas, hand row 14 (2026-11-21, not in the site) left alone, receipts
+  and expenses untouched. First run stalled (one Vercel 60 s timeout per
+  round) — fixed by a workbook session + 25 s per-call timeout + 8-merge
+  batches. Second-run fixes: Source printed the raw channel id (`agent`)
+  when no custom registry doc exists → built-in registry fallback (行家);
+  Amount (O) now includes the card surcharge, like her hand entries.
+- KPay fees: 『Kpay (est.)』 until the month's KPay statement is uploaded on
+  月結 → KPay 對帳 (the same `month_closes/kpay-statement_*` docs); the next run
+  (cron ≤ 15 min, or 立即鏡像) rewrites the line as 『Kpay』 with the actual
+  fee. Matching: order ref → transaction no → same date + amount.

@@ -271,6 +271,7 @@ describe('cells', () => {
     );
     expect(m.ppl).toBe(9); expect(m.time).toBe('18:00-23:00'); expect(m.memberDiscount).toBe(-100); expect(m.cardFee).toBe(43.5);
     expect(m.dr).toEqual([{ vendor: 'Kpay (est.)', amount: 54.8 }, { vendor: '折扣優惠', amount: 50 }]);
+    expect(m.txs).toEqual([{ date: '2026-11-01', method: 'kpay', amount: 2943.5 }]); // gross received, surcharge included
     expect(m.source).toBe('IG'); expect(m.returnedDeposit).toBe(1000);
     expect(m.remarks).toBe('8A+2C 「訂金」 優惠碼 -100');
   });
