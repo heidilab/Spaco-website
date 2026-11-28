@@ -375,7 +375,7 @@ export function planBookingMirror(input: PlanInput): MirrorPlan {
   // Inserts: original line → how many new lines appear just BEFORE it.
   const inserts = new Map<number, number>();
   const addInsert = (at: number, n: number) => { if (n > 0) inserts.set(at, (inserts.get(at) || 0) + n); };
-  const sumInserts = (pred: (at: number) => boolean) => { let s = 0; for (const [at, n] of inserts) if (pred(at)) s += n; return s; };
+  const sumInserts = (pred: (at: number) => boolean) => { let s = 0; inserts.forEach((n, at) => { if (pred(at)) s += n; }); return s; };
   const mapRow = (r: number) => r + sumInserts((at) => at <= r);      // an existing line's final number
   const mapBefore = (r: number) => r + sumInserts((at) => at < r);    // first line of an insert placed before r
 
@@ -385,7 +385,7 @@ export function planBookingMirror(input: PlanInput): MirrorPlan {
   // ── Phase 1: bookings that already have a line keep it (her sheet stays
   //    put). A booking that gained a payment grows into the free lines
   //    below it, else new lines are inserted right there.
-  const anchored = [...current.entries()].filter(([id]) => byId.has(id)).sort((a, b) => a[1].row - b[1].row);
+  const anchored = Array.from(current.entries()).filter(([id]) => byId.has(id)).sort((a, b) => a[1].row - b[1].row);
   for (const [, cur] of anchored) for (let k = 0; k < cur.span; k++) taken.add(cur.row + k);
   for (const [id, cur] of anchored) {
     const n = spanOf(byId.get(id)!);
@@ -433,7 +433,7 @@ export function planBookingMirror(input: PlanInput): MirrorPlan {
   const ops: MirrorOp[] = [];
   // Inserts bottom-up, each at its ORIGINAL line, so none shifts another.
   let inserted = 0;
-  for (const [at, n] of [...inserts.entries()].sort((a, b) => b[0] - a[0])) { ops.push({ op: 'insertRows', at, count: n }); inserted += n; }
+  for (const [at, n] of Array.from(inserts.entries()).sort((a, b) => b[0] - a[0])) { ops.push({ op: 'insertRows', at, count: n }); inserted += n; }
 
   const salesTo = indexToColumnLetter(columnLetterToIndex(layout.total) - 1);
   const restoreTotal = (r: number) => ops.push({ op: 'write', address: `${layout.total}${r}`, formulas: [[`=SUM(${layout.rent}${r}:${salesTo}${r})`]] });
