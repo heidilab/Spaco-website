@@ -249,6 +249,7 @@ export default function OneDrivePage() {
     bits.push(dry ? (zh ? `會改 ${m.changed} 個` : `${m.changed} to write`) : (zh ? `改咗 ${m.changed} 個` : `${m.changed} written`));
     if (m.insertedRows) bits.push(dry ? (zh ? `會插入 ${m.insertedRows} 行` : `${m.insertedRows} rows to insert`) : (zh ? `插入咗 ${m.insertedRows} 行` : `${m.insertedRows} rows inserted`));
     if (m.unmatchedHand.length) bits.push((zh ? `手打對唔上 ${m.unmatchedHand.length} 行：` : `${m.unmatchedHand.length} hand-typed lines not on the site: `) + m.unmatchedHand.map((h) => `${zh ? '第' : 'row '}${h.row}${zh ? '行' : ''} ${h.date || '?'} ${h.time}`).join('、'));
+    if (!dry && typeof m.applied === 'number' && typeof m.ops === 'number' && m.ops > 0) bits.push(zh ? `寫入 ${m.applied}/${m.ops} 步` : `${m.applied}/${m.ops} steps written`);
     if (m.partial) bits.push(zh ? '（未寫完，下次自動繼續）' : '(unfinished — continues next run)');
     return `${m.sheet || m.month}：${bits.join(' · ')}`;
   }
@@ -262,7 +263,7 @@ export default function OneDrivePage() {
       if (!res.ok) throw new Error(d.error || res.statusText);
       if (d.skipped) { setMirrorResult(zh ? `略過：${d.skipped}` : `Skipped: ${d.skipped}`); return; }
       const name = status?.branches.find((b) => b.key === branchKey);
-      setMirrorResult(`${zh ? '預覽（未寫）' : 'Preview (nothing written)'} · ${zh ? name?.zh : name?.en}\n` + (d.months as Parameters<typeof describeMonth>[0][]).map((m) => describeMonth(m, true)).join('\n'));
+      setMirrorResult(`${zh ? '預覽（未寫）' : 'Preview (nothing written)'} · ${zh ? name?.zh : name?.en}${d.path ? `（${d.path}）` : ''}\n` + (d.months as Parameters<typeof describeMonth>[0][]).map((m) => describeMonth(m, true)).join('\n'));
     } catch (e) { setMirrorResult((zh ? '錯誤：' : 'Error: ') + (e instanceof Error ? e.message : 'failed')); }
     finally { setBusy(null); }
   }
@@ -277,9 +278,9 @@ export default function OneDrivePage() {
         const d = await res.json();
         if (!res.ok) throw new Error(d.error || res.statusText);
         if (d.skipped) { setMirrorResult(zh ? `略過：${d.skipped}` : `Skipped: ${d.skipped}`); return; }
-        for (const b of d.branches as Array<{ branchKey: string; error?: string; months: Parameters<typeof describeMonth>[0][] }>) {
+        for (const b of d.branches as Array<{ branchKey: string; error?: string; path?: string; months: Parameters<typeof describeMonth>[0][] }>) {
           const name = status?.branches.find((x) => x.key === b.branchKey);
-          lines.push(`${zh ? name?.zh : name?.en}${b.error ? `：${b.error}` : ''}`);
+          lines.push(`${zh ? name?.zh : name?.en}${b.path ? `（${b.path}）` : ''}${b.error ? `：${b.error}` : ''}`);
           for (const m of b.months) lines.push('  ' + describeMonth(m, false));
         }
         setMirrorResult(lines.join('\n'));
@@ -586,7 +587,7 @@ export default function OneDrivePage() {
                       <span className="w-36 shrink-0 font-medium">{zh ? b.zh : b.en}</span>
                       {t ? (
                         <span className="flex-1 min-w-[200px] truncate text-xs">
-                          <FileSpreadsheet size={14} className="inline text-emerald-600 mr-1" />{t.name}
+                          <FileSpreadsheet size={14} className="inline text-emerald-600 mr-1" /><span title={t.path}>{t.path || t.name}</span>
                           <span className="text-ink-soft"> · {zh ? '由' : 'from'} {t.fromMonth}{otherEnv ? (zh ? ` · 只由 ${t.env} 環境寫` : ` · written by ${t.env} only`) : ''}</span>
                           {st?.lastRunAt && <span className="text-ink-soft"> · {zh ? '上次' : 'last'} {fmtTime(st.lastRunAt)}</span>}
                           {st?.lastError && <span className="text-rose-600"> · {st.lastError}</span>}

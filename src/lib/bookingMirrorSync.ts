@@ -12,7 +12,7 @@ import { FieldPath, FieldValue } from 'firebase-admin/firestore';
 import { adminDb } from './firebaseAdmin';
 import {
   getReceiptsConfig, listWorksheetNames, getUsedRange, insertCellsDown, clearRange, writeRangeFormulas,
-  unmergeRange, graphBatch, rangeActionUrl,
+  unmergeRange, graphBatch, rangeActionUrl, openWorkbookSession, closeWorkbookSession,
 } from './msgraph';
 import { findMonthSheet, parseRangeAddress } from './receiptExtract';
 import {
@@ -126,23 +126,30 @@ const RANGE_RE = /^[A-Z]+\d+(?::[A-Z]+\d+)?$/;
 
 /** Run the ops in order; merges are packed into $batch calls. Returns the
  *  number of ops applied; stops (without throwing) at the deadline. */
+const MERGE_BATCH = 8;
+
 async function applyOps(itemId: string, sheet: string, ops: MirrorOp[], deadlineAt: number): Promise<{ applied: number; partial: boolean }> {
   let applied = 0;
   let i = 0;
+  const t0 = Date.now();
+  const log = (what: string) => console.log(`[booking-mirror] ${sheet} +${Date.now() - t0}ms ${what}`);
   while (i < ops.length) {
-    if (Date.now() > deadlineAt) return { applied, partial: true };
+    if (Date.now() > deadlineAt) { log(`deadline after ${applied}/${ops.length} ops`); return { applied, partial: true }; }
     const op = ops[i];
     if (op.op === 'merge') {
+      // A few merges per $batch so the deadline is honoured between batches.
       const batch: Array<{ method: 'POST'; url: string; body?: unknown }> = [];
-      while (i < ops.length && ops[i].op === 'merge') {
+      while (i < ops.length && ops[i].op === 'merge' && batch.length < MERGE_BATCH) {
         const m = ops[i] as Extract<MirrorOp, { op: 'merge' }>;
         batch.push({ method: 'POST', url: rangeActionUrl(itemId, sheet, m.range, 'merge'), body: { across: false } });
         i++;
       }
       await graphBatch(batch);
       applied += batch.length;
+      log(`merged ${batch.length} ranges`);
       continue;
     }
+    log(`${op.op} ${'range' in op ? op.range : 'address' in op ? op.address : `at ${op.at} ×${op.count}`}`);
     if (op.op === 'insertRows') {
       await insertCellsDown(itemId, sheet, `A${op.at}:${lastColumnOf(ops)}${op.at + op.count - 1}`);
     } else if (op.op === 'unmerge') {
@@ -201,7 +208,7 @@ function monthsFor(target: OneDriveBookingMirrorTarget, bookings: BookingRecord[
   return out;
 }
 
-export interface BranchMirrorResult { branchKey: string; months: MonthMirrorResult[]; error?: string; skipped?: string }
+export interface BranchMirrorResult { branchKey: string; months: MonthMirrorResult[]; error?: string; skipped?: string; path?: string }
 export interface MirrorRunSummary { env: string; branches: BranchMirrorResult[]; partial: boolean; skipped?: string }
 
 /** Dry run: what the mirror WOULD do for one branch (every month, or one). */
@@ -212,19 +219,22 @@ export async function previewBookingMirror(branchKey: string, month?: string): P
   const toDate = lastDay(addMonths(hkMonth(), 3));
   const raw = await loadBranchBookings(branchKey, `${target.fromMonth}-01`, toDate);
   const derive = await buildDerivers(raw);
-  const names = await listWorksheetNames(target.itemId);
-  const months = month ? [month] : monthsFor(target, raw);
-  const out: MonthMirrorResult[] = [];
-  for (const m of months) {
-    const mine = raw.filter((b) => b.date.slice(0, 7) === m).map(derive.toMirror);
-    const p = await planMonth(target, m, mine, names);
-    if ('error' in p) { out.push({ month: m, bookings: mine.length, changed: 0, insertedRows: 0, unmatchedHand: [], error: p.error, applied: 0, ops: 0 }); continue; }
-    out.push({
-      month: m, sheet: p.sheet, bookings: mine.length, changed: p.plan.placed.filter((x) => x.changed).length,
-      insertedRows: p.plan.insertedRows, unmatchedHand: p.plan.unmatchedHand, applied: 0, ops: p.plan.ops.length,
-    });
-  }
-  return { branchKey, months: out };
+  await openWorkbookSession(target.itemId).catch(() => undefined);
+  try {
+    const names = await listWorksheetNames(target.itemId);
+    const months = month ? [month] : monthsFor(target, raw);
+    const out: MonthMirrorResult[] = [];
+    for (const m of months) {
+      const mine = raw.filter((b) => b.date.slice(0, 7) === m).map(derive.toMirror);
+      const p = await planMonth(target, m, mine, names);
+      if ('error' in p) { out.push({ month: m, bookings: mine.length, changed: 0, insertedRows: 0, unmatchedHand: [], error: p.error, applied: 0, ops: 0 }); continue; }
+      out.push({
+        month: m, sheet: p.sheet, bookings: mine.length, changed: p.plan.placed.filter((x) => x.changed).length,
+        insertedRows: p.plan.insertedRows, unmatchedHand: p.plan.unmatchedHand, applied: 0, ops: p.plan.ops.length,
+      });
+    }
+    return { branchKey, months: out, path: target.path };
+  } finally { await closeWorkbookSession(target.itemId); }
 }
 
 /** The real run (cron and 「立即鏡像」): every target of this environment. */
@@ -236,13 +246,14 @@ export async function runBookingMirror(opts: { budgetMs?: number; branchKey?: st
   if (targets.length === 0) return { env, branches: [], partial: false, skipped: `no booking-mirror workbook chosen for ${env}` };
   const summary: MirrorRunSummary = { env, branches: [], partial: false };
   for (const [branchKey, target] of targets) {
-    const result: BranchMirrorResult = { branchKey, months: [] };
+    const result: BranchMirrorResult = { branchKey, months: [], path: target.path };
     summary.branches.push(result);
     const statePatch: Array<[string[], unknown]> = [];
     try {
       const toDate = lastDay(addMonths(hkMonth(), 3));
       const raw = await loadBranchBookings(branchKey, `${target.fromMonth}-01`, toDate);
       const derive = await buildDerivers(raw);
+      await openWorkbookSession(target.itemId).catch((e) => console.warn('[booking-mirror] no workbook session:', e instanceof Error ? e.message : e));
       const names = await listWorksheetNames(target.itemId);
       const months = opts.month ? [opts.month] : monthsFor(target, raw);
       for (const m of months) {
@@ -280,6 +291,7 @@ export async function runBookingMirror(opts: { budgetMs?: number; branchKey?: st
       statePatch.push([['branches', branchKey, 'lastRunAt'], FieldValue.serverTimestamp()]);
       statePatch.push([['branches', branchKey, 'lastError'], result.error]);
     }
+    await closeWorkbookSession(target.itemId);
     await saveMirrorState(statePatch).catch(() => {});
   }
   return summary;

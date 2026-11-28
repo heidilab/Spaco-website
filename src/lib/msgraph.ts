@@ -164,21 +164,68 @@ export class GraphError extends Error {
   }
 }
 
+/** Open workbook sessions (driveItem id → session id). With a session
+ *  Graph keeps the workbook loaded between calls instead of opening and
+ *  saving it on every request, which is what made a booking-mirror run
+ *  crawl past Vercel's 60 s (2026-11-28). */
+const workbookSessions = new Map<string, string>();
+
+/** Every call to this workbook now carries a persisted-changes session. */
+export async function openWorkbookSession(itemId: string): Promise<void> {
+  if (workbookSessions.has(itemId)) return;
+  const r: { id: string } = await graphFetch(`${wb(itemId)}/createSession`, {
+    method: 'POST', body: JSON.stringify({ persistChanges: true }),
+  });
+  workbookSessions.set(itemId, r.id);
+}
+
+export async function closeWorkbookSession(itemId: string): Promise<void> {
+  const id = workbookSessions.get(itemId);
+  if (!id) return;
+  workbookSessions.delete(itemId);
+  await graphFetch(`${wb(itemId)}/closeSession`, { method: 'POST', headers: { 'workbook-session-id': id } }).catch(() => {});
+}
+
+function sessionHeaderFor(path: string): Record<string, string> {
+  const m = /\/me\/drive\/items\/([^/]+)\/workbook/.exec(path);
+  if (!m) return {};
+  const id = workbookSessions.get(decodeURIComponent(m[1]));
+  return id ? { 'workbook-session-id': id } : {};
+}
+
+/** One Graph call never hangs a run: 25 s and it is an error. */
+const GRAPH_CALL_TIMEOUT_MS = 25_000;
+
 export async function graphFetch<T = unknown>(path: string, init: RequestInit & { raw?: boolean } = {}): Promise<T> {
   const token = await getAccessToken();
   const url = path.startsWith('http') ? path : `${GRAPH}${path}`;
-  const res = await fetch(url, {
-    ...init,
-    headers: {
-      authorization: `Bearer ${token}`,
-      ...(init.body && !(init.body instanceof ArrayBuffer) ? { 'content-type': 'application/json' } : {}),
-      ...(init.headers || {}),
-    },
-  });
+  const ac = new AbortController();
+  const timer = setTimeout(() => ac.abort(), GRAPH_CALL_TIMEOUT_MS);
+  let res: Response;
+  try {
+    res = await fetch(url, {
+      ...init,
+      signal: ac.signal,
+      headers: {
+        authorization: `Bearer ${token}`,
+        ...(init.body && !(init.body instanceof ArrayBuffer) ? { 'content-type': 'application/json' } : {}),
+        ...sessionHeaderFor(path),
+        ...(init.headers || {}),
+      },
+    });
+  } catch (e) {
+    if (ac.signal.aborted) throw new GraphError(0, 'timeout', `Graph call took longer than ${GRAPH_CALL_TIMEOUT_MS / 1000}s: ${init.method || 'GET'} ${path.slice(0, 160)}`);
+    throw e;
+  } finally { clearTimeout(timer); }
   if (!res.ok) {
     const txt = await res.text().catch(() => '');
     let code = String(res.status);
     try { code = (JSON.parse(txt) as { error?: { code?: string } }).error?.code || code; } catch { /* text */ }
+    // A dead session (expired / invalid) must not poison the next run.
+    if (res.status === 404 || code === 'InvalidSession' || code === 'ItemNotFound') {
+      const m = /\/me\/drive\/items\/([^/]+)\/workbook/.exec(path);
+      if (m) workbookSessions.delete(decodeURIComponent(m[1]));
+    }
     throw new GraphError(res.status, code, `Graph ${res.status} ${code}: ${txt.slice(0, 300)}`);
   }
   if (init.raw) return (await res.arrayBuffer()) as unknown as T;
@@ -416,7 +463,8 @@ export async function graphBatch(
     const payload = {
       requests: chunk.map((r, k) => ({
         id: String(k + 1), method: r.method, url: r.url,
-        ...(r.body !== undefined ? { body: r.body, headers: { 'content-type': 'application/json' } } : {}),
+        headers: { ...(r.body !== undefined ? { 'content-type': 'application/json' } : {}), ...sessionHeaderFor(r.url) },
+        ...(r.body !== undefined ? { body: r.body } : {}),
         ...(k > 0 ? { dependsOn: [String(k)] } : {}),
       })),
     };
