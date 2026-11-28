@@ -1074,6 +1074,39 @@ export interface OneDriveExcelTarget {
   columns?: Partial<Record<ExcelColumnKey, string>>;
 }
 
+export interface OneDriveBookingMirrorTarget {
+  itemId: string;
+  name: string;
+  path: string;
+  /** First month (YYYY-MM) whose sheet the mirror writes; earlier months are hers. */
+  fromMonth: string;
+  /** 'production' | 'preview' | 'development' — the environment that may run it. */
+  env: string;
+  /** Column for the booking id (default V, same as receipts). */
+  idColumn?: string;
+  chosenAt?: unknown;
+}
+
+/** `system/onedrive_booking_mirror` — last outcome per branch / month. */
+export interface BookingMirrorMonthState {
+  sheet?: string;
+  bookings: number;
+  changed: number;
+  insertedRows: number;
+  unmatchedHand: Array<{ row: number; date: string | null; time: string }>;
+  error?: string;
+  partial?: boolean;
+  at?: unknown;
+}
+export interface BookingMirrorState {
+  branches?: Record<string, {
+    lastRunAt?: unknown;
+    lastError?: string;
+    months?: Record<string, BookingMirrorMonthState>;
+  }>;
+  updatedAt?: unknown;
+}
+
 export interface OneDriveFolderRef {
   id: string;
   name: string;
@@ -1094,6 +1127,13 @@ export interface OneDriveReceiptsConfig {
   /** Legacy single workbook (first version of the page); used only for a
    *  branch with no entry in excelByBranch. */
   excel?: OneDriveExcelTarget;
+  /** Booking mirror (2026-11-28): per branch, the workbook whose month
+   *  sheets receive every booking + payment from the site. Chosen
+   *  separately from the receipts workbook so the TEST site can mirror
+   *  into a COPY while production stays untouched — `env` is the Vercel
+   *  environment the choice was made on, and only that environment's
+   *  cron runs it (preview and production share this Firestore doc). */
+  bookingMirror?: Record<string, OneDriveBookingMirrorTarget>;
   lastScanAt?: unknown;
   lastScanError?: string;
   updatedAt?: unknown;

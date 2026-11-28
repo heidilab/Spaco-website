@@ -13,7 +13,7 @@ import { useLocale } from 'next-intl';
 import { useSearchParams } from 'next/navigation';
 import { useAuth } from '@/contexts/AuthContext';
 import { adminApiFetch } from '@/lib/adminApiFetch';
-import type { OneDriveReceiptsConfig } from '@/types';
+import type { OneDriveReceiptsConfig, BookingMirrorMonthState } from '@/types';
 import {
   Cloud, Link2, Unlink, Loader2, Folder, FolderOpen, FileSpreadsheet, ChevronRight, Check, RefreshCw,
   AlertTriangle, ExternalLink, X,
@@ -24,8 +24,11 @@ interface RecentFile {
   id: string; name: string; folderPath?: string; status: string; branchKey?: string; error?: string;
   expenseId?: string; webUrl?: string; queuedAt?: string; processedAt?: string; fileDeleted?: boolean;
 }
+interface MirrorBranchState { lastRunAt?: string | null; lastError?: string; months: Record<string, BookingMirrorMonthState & { at?: string | null }> }
 interface Status {
   configured: boolean;
+  mirror: Record<string, MirrorBranchState>;
+  env: string;
   connection: { connected: boolean; email?: string; name?: string; connectedAt?: string };
   branches: Branch[];
   recent: RecentFile[];
@@ -61,7 +64,7 @@ export default function OneDrivePage() {
   const [syncResult, setSyncResult] = useState<string | null>(null);
 
   // Folder / file browser
-  const [browseMode, setBrowseMode] = useState<'folder' | 'excel' | null>(null);
+  const [browseMode, setBrowseMode] = useState<'folder' | 'excel' | 'mirror' | null>(null);
   const [browse, setBrowse] = useState<BrowseState | null>(null);
   const [browseBusy, setBrowseBusy] = useState(false);
   const [crumbs, setCrumbs] = useState<Array<{ id: string; name: string }>>([{ id: 'root', name: 'OneDrive' }]);
@@ -78,6 +81,11 @@ export default function OneDrivePage() {
   const [idCol, setIdCol] = useState('V');
   const [dateCol, setDateCol] = useState('A');
   const [noteCol, setNoteCol] = useState('U');
+
+  // Booking mirror (2026-11-28) — workbook + first month per branch.
+  const [mirrorPick, setMirrorPick] = useState<{ branchKey: string; itemId: string; name: string; path: string } | null>(null);
+  const [mirrorFrom, setMirrorFrom] = useState(() => new Date(Date.now() + 8 * 3600_000).toISOString().slice(0, 7));
+  const [mirrorResult, setMirrorResult] = useState<string | null>(null);
 
   const say = (kind: 'ok' | 'err', text: string) => { setFlash({ kind, text }); setTimeout(() => setFlash(null), 6000); };
 
@@ -103,7 +111,7 @@ export default function OneDrivePage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  async function openBrowser(mode: 'folder' | 'excel', branchKey?: string) {
+  async function openBrowser(mode: 'folder' | 'excel' | 'mirror', branchKey?: string) {
     setBrowseMode(mode);
     setFolderForBranch(branchKey || null);
     setCrumbs([{ id: 'root', name: 'OneDrive' }]);
@@ -163,6 +171,13 @@ export default function OneDrivePage() {
   async function pickExcel(item: BrowseItem) {
     if (!folderForBranch) return;
     const branchKey = folderForBranch;
+    if (browseMode === 'mirror') {
+      const saved = status?.config.bookingMirror?.[branchKey];
+      setMirrorPick({ branchKey, itemId: item.id, name: item.name, path: item.path });
+      if (saved?.fromMonth) setMirrorFrom(saved.fromMonth);
+      setBrowseMode(null);
+      return;
+    }
     setExcelPick({ branchKey, itemId: item.id, name: item.name, path: item.path });
     setBrowseMode(null);
     setMeta(null);
@@ -207,6 +222,73 @@ export default function OneDrivePage() {
     setBusy('excel');
     try { await saveConfig({ clearExcelForBranch: branchKey }, zh ? '已取消 Excel 同步' : 'Excel sync removed'); }
     catch (e) { say('err', e instanceof Error ? e.message : 'failed'); } finally { setBusy(null); }
+  }
+
+  async function saveMirror() {
+    if (!mirrorPick) return;
+    if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(mirrorFrom)) { say('err', zh ? '請揀由邊個月開始（YYYY-MM）' : 'Pick the first month (YYYY-MM)'); return; }
+    setBusy('mirror');
+    try {
+      const { branchKey, ...file } = mirrorPick;
+      await saveConfig({ bookingMirrorForBranch: { branchKey, excel: file, fromMonth: mirrorFrom } },
+        zh ? '✓ 已設定。按「預覽」睇會寫啲乜，再按「立即鏡像」開始；之後每 15 分鐘自動更新。' : '✓ Saved. Use Preview to see what would be written, then Mirror now; it refreshes every 15 min after that.');
+      setMirrorPick(null);
+    } catch (e) { say('err', e instanceof Error ? e.message : 'save failed'); } finally { setBusy(null); }
+  }
+
+  async function clearMirror(branchKey: string) {
+    if (!confirm(zh ? '停止呢間舖嘅 booking 鏡像？Excel 已寫入嘅行會留低。' : 'Stop mirroring this branch? Rows already in Excel stay.')) return;
+    setBusy('mirror');
+    try { await saveConfig({ clearBookingMirrorForBranch: branchKey }, zh ? '已停止鏡像' : 'Mirror stopped'); }
+    catch (e) { say('err', e instanceof Error ? e.message : 'failed'); } finally { setBusy(null); }
+  }
+
+  function describeMonth(m: { month: string; sheet?: string; bookings: number; changed: number; insertedRows: number; unmatchedHand: Array<{ row: number; date: string | null; time: string }>; error?: string; partial?: boolean; applied?: number; ops?: number }, dry: boolean): string {
+    if (m.error) return `${m.month}：${m.error}`;
+    const bits = [zh ? `${m.bookings} 個 booking` : `${m.bookings} bookings`];
+    bits.push(dry ? (zh ? `會改 ${m.changed} 個` : `${m.changed} to write`) : (zh ? `改咗 ${m.changed} 個` : `${m.changed} written`));
+    if (m.insertedRows) bits.push(dry ? (zh ? `會插入 ${m.insertedRows} 行` : `${m.insertedRows} rows to insert`) : (zh ? `插入咗 ${m.insertedRows} 行` : `${m.insertedRows} rows inserted`));
+    if (m.unmatchedHand.length) bits.push((zh ? `手打對唔上 ${m.unmatchedHand.length} 行：` : `${m.unmatchedHand.length} hand-typed lines not on the site: `) + m.unmatchedHand.map((h) => `${zh ? '第' : 'row '}${h.row}${zh ? '行' : ''} ${h.date || '?'} ${h.time}`).join('、'));
+    if (m.partial) bits.push(zh ? '（未寫完，下次自動繼續）' : '(unfinished — continues next run)');
+    return `${m.sheet || m.month}：${bits.join(' · ')}`;
+  }
+
+  /** 「預覽」: dry run — nothing written. */
+  async function previewMirror(branchKey: string) {
+    setBusy(`mirror-preview-${branchKey}`); setMirrorResult(null);
+    try {
+      const res = await adminApiFetch(`/api/onedrive/mirror-preview?branchKey=${encodeURIComponent(branchKey)}`);
+      const d = await res.json();
+      if (!res.ok) throw new Error(d.error || res.statusText);
+      if (d.skipped) { setMirrorResult(zh ? `略過：${d.skipped}` : `Skipped: ${d.skipped}`); return; }
+      const name = status?.branches.find((b) => b.key === branchKey);
+      setMirrorResult(`${zh ? '預覽（未寫）' : 'Preview (nothing written)'} · ${zh ? name?.zh : name?.en}\n` + (d.months as Parameters<typeof describeMonth>[0][]).map((m) => describeMonth(m, true)).join('\n'));
+    } catch (e) { setMirrorResult((zh ? '錯誤：' : 'Error: ') + (e instanceof Error ? e.message : 'failed')); }
+    finally { setBusy(null); }
+  }
+
+  /** 「立即鏡像」: the cron's run, relayed while the server says partial. */
+  async function runMirror(branchKey?: string) {
+    setBusy(`mirror-run-${branchKey || 'all'}`); setMirrorResult(null);
+    const lines: string[] = [];
+    try {
+      for (let round = 1; round <= 6; round++) {
+        const res = await adminApiFetch('/api/onedrive/mirror-run', { method: 'POST', body: JSON.stringify(branchKey ? { branchKey } : {}) });
+        const d = await res.json();
+        if (!res.ok) throw new Error(d.error || res.statusText);
+        if (d.skipped) { setMirrorResult(zh ? `略過：${d.skipped}` : `Skipped: ${d.skipped}`); return; }
+        for (const b of d.branches as Array<{ branchKey: string; error?: string; months: Parameters<typeof describeMonth>[0][] }>) {
+          const name = status?.branches.find((x) => x.key === b.branchKey);
+          lines.push(`${zh ? name?.zh : name?.en}${b.error ? `：${b.error}` : ''}`);
+          for (const m of b.months) lines.push('  ' + describeMonth(m, false));
+        }
+        setMirrorResult(lines.join('\n'));
+        await load();
+        if (!d.partial) break;
+        lines.push(zh ? '  …繼續' : '  …continuing');
+      }
+    } catch (e) { setMirrorResult((zh ? '錯誤：' : 'Error: ') + (e instanceof Error ? e.message : 'failed')); }
+    finally { setBusy(null); }
   }
 
   async function connect() {
@@ -288,7 +370,9 @@ export default function OneDrivePage() {
               <div className="flex items-center gap-2 mb-3 text-sm flex-wrap">
                 <span className="font-semibold">{browseMode === 'folder'
                   ? (zh ? `揀「${status?.branches.find((b) => b.key === folderForBranch)?.zh || ''}」嘅單據資料夾` : `Choose receipts folder for ${status?.branches.find((b) => b.key === folderForBranch)?.en || ''}`)
-                  : (zh ? `揀「${status?.branches.find((b) => b.key === folderForBranch)?.zh || ''}」嘅 Excel 檔` : `Choose workbook for ${status?.branches.find((b) => b.key === folderForBranch)?.en || ''}`)}</span>
+                  : browseMode === 'mirror'
+                    ? (zh ? `揀「${status?.branches.find((b) => b.key === folderForBranch)?.zh || ''}」嘅 booking 鏡像 Excel 檔（測試請揀 COPY）` : `Choose the booking-mirror workbook for ${status?.branches.find((b) => b.key === folderForBranch)?.en || ''} (a COPY while testing)`)
+                    : (zh ? `揀「${status?.branches.find((b) => b.key === folderForBranch)?.zh || ''}」嘅 Excel 檔` : `Choose workbook for ${status?.branches.find((b) => b.key === folderForBranch)?.en || ''}`)}</span>
                 <span className="text-ink-soft">·</span>
                 {crumbs.map((c, i) => (
                   <span key={c.id} className="flex items-center gap-1">
@@ -310,7 +394,7 @@ export default function OneDrivePage() {
                           <Folder size={14} className="text-amber-500" /> <span className="truncate">{c.name}</span>
                           <span className="text-[11px] text-ink-soft ml-auto">{c.childCount}</span><ChevronRight size={12} className="text-ink-soft" />
                         </button>
-                      ) : browseMode === 'excel' ? (
+                      ) : browseMode === 'excel' || browseMode === 'mirror' ? (
                         <button onClick={() => pickExcel(c)} className="flex-1 flex items-center gap-2 text-left px-2 py-1.5 rounded-lg hover:bg-emerald-50">
                           <FileSpreadsheet size={14} className="text-emerald-600" /> <span className="truncate">{c.name}</span>
                           <span className="text-[11px] text-pink ml-auto">{zh ? '選用' : 'Use'}</span>
@@ -482,10 +566,69 @@ export default function OneDrivePage() {
 
           {browseMode === 'excel' && browserPanel}
 
+          {/* 4. Booking mirror (2026-11-28) */}
+          <div className={`glass-card p-6 ${!connected ? 'opacity-50 pointer-events-none' : ''}`}>
+            <h2 className="font-bold mb-1">{zh ? '4 · 將所有 booking 同付款鏡像入 Financial Master' : '4 · Mirror every booking and payment into the Financial Master'}</h2>
+            <p className="text-xs text-ink-soft mb-3">
+              {zh
+                ? `網站係正本，Excel 係鏡。由你揀嘅第一個月起，每張月份 sheet 嘅 Booking Details（日期、時間、人數、Rent／BBQ／Shisha／到會／Drinks／優惠／手續費／加時）、Transaction（每筆付款一行，P 用 =SUM）、Source、Returned Deposit，同每個 booking 嘅 Kpay 手續費／佣金（Vendor／Amount）都由網站填寫同更新，每 15 分鐘一次。手打嘅 booking 行如果同網站同一日、同一開始時間，會被接管並寫入 SPACO ID；對唔上嘅手打行唔會郁，會列出嚟。單據行、固定支出、Total 同分帳公式唔會碰。${status.env !== 'production' ? `而家係測試環境（${status.env}）：喺呢度揀嘅檔只會由測試站寫，請揀一份 COPY。` : '呢度揀嘅檔會由正式站寫。'}`
+                : `The site is the source of truth; Excel mirrors it. From the first month you pick, each month sheet's Booking Details, Transaction lines (one per payment, P as =SUM), Source, Returned Deposit and the per-booking Kpay fee / commission (Vendor/Amount) are written and refreshed by the site every 15 min. A hand-typed booking line with the same date and start time is taken over (SPACO ID written); other hand-typed lines are left alone and listed. Receipt lines, fixed costs, totals and the profit-split formulas are not touched. ${status.env !== 'production' ? `This is the ${status.env} environment: a workbook chosen here is written only by the test site — pick a COPY.` : 'A workbook chosen here is written by the production site.'}`}
+            </p>
+            <div className="space-y-2">
+              {status.branches.map((b) => {
+                const t = cfg?.bookingMirror?.[b.key];
+                const st = status.mirror?.[b.key];
+                const editing = mirrorPick?.branchKey === b.key;
+                const otherEnv = t && t.env !== status.env;
+                return (
+                  <div key={b.key}>
+                    <div className="flex items-center gap-3 text-sm flex-wrap">
+                      <span className="w-36 shrink-0 font-medium">{zh ? b.zh : b.en}</span>
+                      {t ? (
+                        <span className="flex-1 min-w-[200px] truncate text-xs">
+                          <FileSpreadsheet size={14} className="inline text-emerald-600 mr-1" />{t.name}
+                          <span className="text-ink-soft"> · {zh ? '由' : 'from'} {t.fromMonth}{otherEnv ? (zh ? ` · 只由 ${t.env} 環境寫` : ` · written by ${t.env} only`) : ''}</span>
+                          {st?.lastRunAt && <span className="text-ink-soft"> · {zh ? '上次' : 'last'} {fmtTime(st.lastRunAt)}</span>}
+                          {st?.lastError && <span className="text-rose-600"> · {st.lastError}</span>}
+                        </span>
+                      ) : <span className="text-ink-soft italic flex-1 min-w-[200px]">{zh ? '未揀' : 'Not chosen'}</span>}
+                      <button onClick={() => openBrowser('mirror', b.key)} disabled={!!busy} className={btn}><FileSpreadsheet size={12} /> {t ? (zh ? '改' : 'Change') : (zh ? '揀 Excel 檔' : 'Choose')}</button>
+                      {t && !otherEnv && <button onClick={() => previewMirror(b.key)} disabled={!!busy} className={btn}>{busy === `mirror-preview-${b.key}` ? <Loader2 size={12} className="animate-spin" /> : <Check size={12} />} {zh ? '預覽' : 'Preview'}</button>}
+                      {t && !otherEnv && <button onClick={() => runMirror(b.key)} disabled={!!busy} className={`${btn} border-pink/40`}>{busy === `mirror-run-${b.key}` ? <Loader2 size={12} className="animate-spin" /> : <RefreshCw size={12} />} {zh ? '立即鏡像' : 'Mirror now'}</button>}
+                      {t && <button onClick={() => clearMirror(b.key)} disabled={!!busy} className={`${btn} text-rose-600`}><X size={12} /></button>}
+                    </div>
+                    {editing && mirrorPick && (
+                      <div className="mt-2 ml-0 md:ml-36 border border-charcoal/10 rounded-xl p-4 space-y-3 text-sm bg-white/60">
+                        <div className="flex items-center gap-2"><FileSpreadsheet size={15} className="text-emerald-600" /> <span className="font-medium truncate">{mirrorPick.path}</span>
+                          <button onClick={() => setMirrorPick(null)} className="ml-auto text-ink-soft hover:text-rose-600"><X size={14} /></button></div>
+                        <label className="block"><span className="text-xs font-semibold text-ink-soft">{zh ? '由邊個月開始鏡像（之前嘅月份唔會碰）' : 'First month to mirror (earlier months are left alone)'}</span>
+                          <input type="month" value={mirrorFrom} onChange={(e) => setMirrorFrom(e.target.value)} className={`mt-1 block ${inputCls}`} /></label>
+                        <p className="text-xs text-amber-700 flex items-start gap-1"><AlertTriangle size={12} className="mt-0.5 shrink-0" /> {zh ? '由呢個月起，booking 行以網站為準：手打嘅同日同時間 booking 會被接管改寫。第一次請先按「預覽」。' : 'From this month on, booking lines follow the site: a hand-typed booking on the same date and start time is taken over. Run Preview first.'}</p>
+                        <button onClick={saveMirror} disabled={busy === 'mirror'} className="btn-primary text-xs flex items-center gap-1">
+                          {busy === 'mirror' ? <Loader2 size={12} className="animate-spin" /> : <Check size={12} />} {zh ? '儲存' : 'Save'}
+                        </button>
+                      </div>
+                    )}
+                    {t && st && Object.keys(st.months || {}).length > 0 && !editing && (
+                      <ul className="ml-0 md:ml-36 mt-1 text-[11px] text-ink-soft space-y-0.5">
+                        {Object.entries(st.months).sort(([a], [c]) => a.localeCompare(c)).map(([m, ms]) => (
+                          <li key={m} className={ms.error ? 'text-rose-600' : ''}>{describeMonth({ month: m, ...ms }, false)}</li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+            {mirrorResult && <pre className="text-xs mt-3 whitespace-pre-wrap font-sans bg-cream/60 rounded-lg p-3">{mirrorResult}</pre>}
+          </div>
+
+          {browseMode === 'mirror' && browserPanel}
+
           {/* 4. Sync + log */}
           <div className={`glass-card p-6 ${!connected ? 'opacity-50 pointer-events-none' : ''}`}>
             <div className="flex items-center gap-3 flex-wrap mb-3">
-              <h2 className="font-bold">{zh ? '4 · 同步狀態' : '4 · Sync'}</h2>
+              <h2 className="font-bold">{zh ? '5 · 單據同步狀態' : '5 · Receipt sync'}</h2>
               <span className="text-xs text-ink-soft">{zh ? '上次掃描：' : 'Last scan: '}{fmtTime(cfg?.lastScanAt)}</span>
               {cfg?.lastScanError && <span className="text-xs text-rose-600 inline-flex items-center gap-1"><AlertTriangle size={12} /> {cfg.lastScanError}</span>}
               <button onClick={rewriteExcel} disabled={busy === 'rewrite' || busy === 'sync' || !Object.keys(cfg?.excelByBranch || {}).length} className={`${btn} ml-auto`} title={zh ? '將所有單據行按而家嘅規則重新放入 Excel' : 'Re-place every receipt line in Excel under the current rule'}>

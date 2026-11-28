@@ -1,7 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { requireAdmin } from '@/lib/adminAuth';
 import { folderDelta, getReceiptsConfig, saveReceiptsConfig } from '@/lib/msgraph';
-import type { ExcelColumnKey, OneDriveExcelTarget, OneDriveReceiptsConfig } from '@/types';
+import { FieldValue } from 'firebase-admin/firestore';
+import { mirrorEnv } from '@/lib/bookingMirrorSync';
+import type { ExcelColumnKey, OneDriveBookingMirrorTarget, OneDriveExcelTarget, OneDriveReceiptsConfig } from '@/types';
 
 export const runtime = 'nodejs';
 
@@ -17,6 +19,9 @@ export async function POST(req: NextRequest) {
     clearExcel?: boolean;
     excelForBranch?: { branchKey: string; excel: Partial<OneDriveExcelTarget> };
     clearExcelForBranch?: string;
+    /** Booking mirror (2026-11-28): the workbook + first month for one branch. */
+    bookingMirrorForBranch?: { branchKey: string; excel: { itemId: string; name?: string; path?: string }; fromMonth: string; idColumn?: string };
+    clearBookingMirrorForBranch?: string;
   };
   try { body = await req.json(); } catch { return NextResponse.json({ error: 'bad json' }, { status: 400 }); }
   const current = await getReceiptsConfig();
@@ -84,6 +89,21 @@ export async function POST(req: NextRequest) {
       const t = parseTarget(body.excelForBranch.excel);
       if (typeof t === 'string') return NextResponse.json({ error: t }, { status: 400 });
       patch.excelByBranch = { ...(patch.excelByBranch || current.excelByBranch || {}), [String(body.excelForBranch.branchKey)]: t };
+    }
+    if (body.clearBookingMirrorForBranch) {
+      const next = { ...(current.bookingMirror || {}) };
+      delete next[body.clearBookingMirrorForBranch];
+      patch.bookingMirror = next;
+    }
+    if (body.bookingMirrorForBranch?.branchKey && body.bookingMirrorForBranch.excel?.itemId) {
+      const m = body.bookingMirrorForBranch;
+      if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(String(m.fromMonth))) return NextResponse.json({ error: 'fromMonth must be YYYY-MM' }, { status: 400 });
+      const idColumn = letter(m.idColumn) || 'V';
+      const target: OneDriveBookingMirrorTarget = {
+        itemId: String(m.excel.itemId), name: String(m.excel.name || ''), path: String(m.excel.path || ''),
+        fromMonth: String(m.fromMonth), env: mirrorEnv(), idColumn, chosenAt: FieldValue.serverTimestamp(),
+      };
+      patch.bookingMirror = { ...(patch.bookingMirror || current.bookingMirror || {}), [String(m.branchKey)]: target };
     }
     if (body.excel && body.excel.itemId) {
       const t = parseTarget(body.excel);

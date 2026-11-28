@@ -383,6 +383,61 @@ export async function writeCell(
   });
 }
 
+/** Write a block of cells in one call. `formulas` takes constants as
+ *  well as `=…` strings (a number / text written through `formulas` is
+ *  stored as a constant), so one PATCH covers a booking's whole block. */
+export async function writeRangeFormulas(
+  itemId: string, worksheet: string, address: string, formulas: Array<Array<string | number>>,
+): Promise<void> {
+  await graphFetch(`${ws(itemId, worksheet)}/range(address='${encodeURIComponent(address)}')`, {
+    method: 'PATCH', body: JSON.stringify({ formulas }),
+  });
+}
+
+export async function mergeRange(itemId: string, worksheet: string, address: string): Promise<void> {
+  await graphFetch(`${ws(itemId, worksheet)}/range(address='${encodeURIComponent(address)}')/merge`, {
+    method: 'POST', body: JSON.stringify({ across: false }),
+  });
+}
+
+/** Split every merged area inside `address` (no-op when there is none). */
+export async function unmergeRange(itemId: string, worksheet: string, address: string): Promise<void> {
+  await graphFetch(`${ws(itemId, worksheet)}/range(address='${encodeURIComponent(address)}')/unmerge`, { method: 'POST' });
+}
+
+/** Up to 20 workbook calls in one round trip, run in order (each depends
+ *  on the previous one — workbook requests in a $batch must be
+ *  sequential). Throws on the first failed sub-request. */
+export async function graphBatch(
+  requests: Array<{ method: 'GET' | 'POST' | 'PATCH' | 'DELETE'; url: string; body?: unknown }>,
+): Promise<void> {
+  for (let i = 0; i < requests.length; i += 20) {
+    const chunk = requests.slice(i, i + 20);
+    const payload = {
+      requests: chunk.map((r, k) => ({
+        id: String(k + 1), method: r.method, url: r.url,
+        ...(r.body !== undefined ? { body: r.body, headers: { 'content-type': 'application/json' } } : {}),
+        ...(k > 0 ? { dependsOn: [String(k)] } : {}),
+      })),
+    };
+    const res: { responses: Array<{ id: string; status: number; body?: unknown }> } = await graphFetch('/$batch', {
+      method: 'POST', body: JSON.stringify(payload),
+    });
+    for (const r of res.responses || []) {
+      if (r.status >= 400) {
+        const req = chunk[Number(r.id) - 1];
+        const code = (r.body as { error?: { code?: string; message?: string } } | undefined)?.error;
+        throw new GraphError(r.status, code?.code || String(r.status), `Graph batch ${r.status} ${code?.code || ''} on ${req?.method} ${req?.url}: ${(code?.message || '').slice(0, 200)}`);
+      }
+    }
+  }
+}
+
+/** Relative Graph URL of a worksheet range action, for `graphBatch`. */
+export function rangeActionUrl(itemId: string, worksheet: string, address: string, action: 'merge' | 'unmerge' | 'clear'): string {
+  return `${ws(itemId, worksheet)}/range(address='${encodeURIComponent(address)}')/${action}`;
+}
+
 export async function deleteSheetRow(itemId: string, worksheet: string, row: number): Promise<void> {
   await graphFetch(`${ws(itemId, worksheet)}/range(address='${row}:${row}')/delete`, {
     method: 'POST', body: JSON.stringify({ shift: 'Up' }),
