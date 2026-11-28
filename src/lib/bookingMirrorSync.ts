@@ -112,7 +112,7 @@ async function buildDerivers(bookings: BookingRecord[]): Promise<Derivers> {
   };
   return {
     toMirror: (b) => toMirrorBooking(b, {
-      cats: salesCategoryBreakdown(b),
+      cats: (() => { const c = salesCategoryBreakdown(b); return { rent: c.rent, bbq: c.bbqHotpot, shisha: c.shisha, cater: c.cater, drinks: c.drinks, extPenalty: c.extPenalty }; })(),
       txs: bookingTransactions(b),
       commission: commissionForBooking(b, ctx.commissionRule(b.marketingChannel)),
       adminDiscount: adminDiscountAmount(b),
