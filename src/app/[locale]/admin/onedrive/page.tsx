@@ -16,7 +16,7 @@ import { adminApiFetch } from '@/lib/adminApiFetch';
 import type { OneDriveReceiptsConfig, BookingMirrorMonthState } from '@/types';
 import {
   Cloud, Link2, Unlink, Loader2, Folder, FolderOpen, FileSpreadsheet, ChevronRight, Check, RefreshCw,
-  AlertTriangle, ExternalLink, X,
+  AlertTriangle, ExternalLink, X, ToggleLeft, ToggleRight,
 } from 'lucide-react';
 
 interface Branch { key: string; zh: string; en: string }
@@ -32,7 +32,7 @@ interface Status {
   connection: { connected: boolean; email?: string; name?: string; connectedAt?: string };
   branches: Branch[];
   recent: RecentFile[];
-  config: Omit<OneDriveReceiptsConfig, 'deltaLinks'> & { lastScanAt?: string | null };
+  config: Omit<OneDriveReceiptsConfig, 'deltaLinks'> & { lastScanAt?: string | null; receiptsPausedAt?: string | null };
 }
 interface BrowseItem { id: string; name: string; isFolder: boolean; isExcel: boolean; childCount: number; size: number; path: string }
 interface BrowseState { item: { id: string; name: string; path: string; parentId: string | null }; children: BrowseItem[] }
@@ -317,6 +317,7 @@ export default function OneDrivePage() {
         const res = await adminApiFetch('/api/onedrive/sync', { method: 'POST' });
         const d = await res.json();
         if (!res.ok) throw new Error(d.error || res.statusText);
+        if (d.skipped === 'paused') { setSyncResult(zh ? '單據同步已暫停，開返個掣先會讀。' : 'Receipt sync is paused — switch it back on first.'); return; }
         if (d.skipped) { setSyncResult(zh ? `略過：${d.skipped}` : `Skipped: ${d.skipped}`); return; }
         if (d.error) { setSyncResult((zh ? '錯誤：' : 'Error: ') + d.error); return; }
         if (round === 1) { seen = d.scan?.seen ?? 0; queued = d.scan?.queued ?? 0; }
@@ -330,6 +331,23 @@ export default function OneDrivePage() {
       }
       if (remaining) setSyncResult((s) => (s || '') + (zh ? '（其餘會喺 15 分鐘內自動繼續）' : ' (the rest continue automatically within 15 min)'));
     } catch (e) { setSyncResult((zh ? '錯誤：' : 'Error: ') + (e instanceof Error ? e.message : 'failed')); }
+    finally { setBusy(null); }
+  }
+
+  /** 單據同步暫停掣 (2026-11-29): stops the cron and 「立即同步」 without
+   *  touching folders / Excel settings. Files added while paused are read
+   *  once it is switched back on (the folder delta is not advanced). */
+  async function togglePause() {
+    const paused = cfg?.receiptsPaused === true;
+    if (!paused && !confirm(zh
+      ? '暫停單據同步？暫停期間新上載嘅單據唔會自動入帳，亦唔會寫入 Excel。開返個掣之後，暫停期間上載嘅單據會一併補讀。'
+      : 'Pause receipt sync? New files are not read or written to Excel while paused; they are caught up once you switch it back on.')) return;
+    if (paused && !confirm(zh
+      ? '開返單據同步？暫停期間上載到資料夾嘅單據會喺下次掃描（15 分鐘內）一併讀入。'
+      : 'Resume receipt sync? Files uploaded during the pause are read on the next scan (within 15 min).')) return;
+    setBusy('pause'); setSyncResult(null);
+    try { await saveConfig({ receiptsPaused: !paused }, paused ? (zh ? '✓ 單據同步已開返' : '✓ Receipt sync resumed') : (zh ? '✓ 單據同步已暫停' : '✓ Receipt sync paused')); }
+    catch (e) { say('err', e instanceof Error ? e.message : 'failed'); }
     finally { setBusy(null); }
   }
 
@@ -356,6 +374,7 @@ export default function OneDrivePage() {
 
   const connected = status?.connection.connected === true;
   const cfg = status?.config;
+  const paused = cfg?.receiptsPaused === true;
   const btn = 'text-xs flex items-center gap-1 px-3 py-2 rounded-lg border border-charcoal/15 bg-white hover:bg-cream disabled:opacity-50';
   const inputCls = 'px-2.5 py-1.5 rounded-lg border border-charcoal/15 text-sm bg-white';
   const statusLabel: Record<string, { zh: string; en: string; cls: string }> = {
@@ -632,13 +651,32 @@ export default function OneDrivePage() {
               <h2 className="font-bold">{zh ? '5 · 單據同步狀態' : '5 · Receipt sync'}</h2>
               <span className="text-xs text-ink-soft">{zh ? '上次掃描：' : 'Last scan: '}{fmtTime(cfg?.lastScanAt)}</span>
               {cfg?.lastScanError && <span className="text-xs text-rose-600 inline-flex items-center gap-1"><AlertTriangle size={12} /> {cfg.lastScanError}</span>}
-              <button onClick={rewriteExcel} disabled={busy === 'rewrite' || busy === 'sync' || !Object.keys(cfg?.excelByBranch || {}).length} className={`${btn} ml-auto`} title={zh ? '將所有單據行按而家嘅規則重新放入 Excel' : 'Re-place every receipt line in Excel under the current rule'}>
+              <button
+                onClick={togglePause}
+                disabled={busy !== null}
+                className={`ml-auto px-3 py-1.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-40 ${paused ? 'bg-rose-100 text-rose-700 hover:bg-rose-200' : 'bg-emerald-100 text-emerald-700 hover:bg-emerald-200'}`}
+                title={paused
+                  ? (zh ? `已暫停（${fmtTime(cfg?.receiptsPausedAt)}）— 撳一下開返` : `Paused since ${fmtTime(cfg?.receiptsPausedAt)} — click to resume`)
+                  : (zh ? '自動入帳運作中 — 撳一下暫停' : 'Auto-ingest running — click to pause')}
+              >
+                {busy === 'pause' ? <Loader2 size={14} className="animate-spin" /> : paused ? <ToggleLeft size={14} /> : <ToggleRight size={14} />}
+                {paused ? (zh ? '已暫停' : 'Paused') : (zh ? '運作中' : 'On')}
+              </button>
+              <button onClick={rewriteExcel} disabled={busy === 'rewrite' || busy === 'sync' || !Object.keys(cfg?.excelByBranch || {}).length} className={btn} title={zh ? '將所有單據行按而家嘅規則重新放入 Excel' : 'Re-place every receipt line in Excel under the current rule'}>
                 {busy === 'rewrite' ? <Loader2 size={12} className="animate-spin" /> : <FileSpreadsheet size={12} />} {zh ? '重寫 Excel 單據行' : 'Rewrite Excel lines'}
               </button>
-              <button onClick={syncNow} disabled={busy === 'sync' || busy === 'rewrite' || !(cfg?.branchFolders || []).length} className={btn}>
+              <button onClick={syncNow} disabled={paused || busy === 'sync' || busy === 'rewrite' || !(cfg?.branchFolders || []).length} className={btn} title={paused ? (zh ? '已暫停 — 開返個掣先可以同步' : 'Paused — switch it back on to sync') : undefined}>
                 {busy === 'sync' ? <Loader2 size={12} className="animate-spin" /> : <RefreshCw size={12} />} {zh ? '立即同步' : 'Sync now'}
               </button>
             </div>
+            {paused && (
+              <p className="text-xs text-rose-700 bg-rose-50 rounded-lg px-3 py-2 mb-3 inline-flex items-center gap-1.5">
+                <AlertTriangle size={12} />
+                {zh
+                  ? `單據同步已暫停（${fmtTime(cfg?.receiptsPausedAt)} 起）。期間上載嘅單據唔會自動入帳；開返個掣之後會一併補讀。`
+                  : `Receipt sync paused since ${fmtTime(cfg?.receiptsPausedAt)}. Files uploaded meanwhile are not read until you switch it back on.`}
+              </p>
+            )}
             {syncResult && <p className="text-sm mb-3">{syncResult}</p>}
             {status.recent.length === 0 ? (
               <p className="text-xs text-ink-soft italic">{zh ? '仲未讀過任何檔案。上載一張單據到分店資料夾試試。' : 'No files read yet — upload a receipt into a branch folder to try it.'}</p>

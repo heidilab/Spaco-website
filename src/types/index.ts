@@ -1134,6 +1134,12 @@ export interface OneDriveReceiptsConfig {
    *  environment the choice was made on, and only that environment's
    *  cron runs it (preview and production share this Firestore doc). */
   bookingMirror?: Record<string, OneDriveBookingMirrorTarget>;
+  /** 單據同步暫停掣 (2026-11-29): while true, neither the cron nor
+   *  「立即同步」 reads receipts. The delta links are NOT advanced during
+   *  the pause, so files added meanwhile are read when she switches it
+   *  back on. Booking mirror is a separate switch-less feature. */
+  receiptsPaused?: boolean;
+  receiptsPausedAt?: unknown;
   lastScanAt?: unknown;
   lastScanError?: string;
   updatedAt?: unknown;

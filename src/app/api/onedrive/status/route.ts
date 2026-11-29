@@ -32,7 +32,7 @@ export async function GET(req: Request) {
   }
   return NextResponse.json({
     configured, connection, branches, recent,
-    config: { ...safeCfg, lastScanAt: toIso(cfg.lastScanAt), updatedAt: toIso(cfg.updatedAt) },
+    config: { ...safeCfg, lastScanAt: toIso(cfg.lastScanAt), updatedAt: toIso(cfg.updatedAt), receiptsPausedAt: toIso(cfg.receiptsPausedAt) },
     mirror: mirrorOut, env: mirrorEnv(),
   });
 }
