@@ -61,6 +61,7 @@ export default async function LocaleLayout({
   const gtagId = process.env.NEXT_PUBLIC_GOOGLE_ADS_ID;
   const GTM_ID = 'GTM-MLZ5CBQ6';
   const META_PIXEL_ID = '860434703823378';
+  const isProductionDeploy = process.env.VERCEL_ENV === 'production';
 
   return (
     <html lang={locale} suppressHydrationWarning>
@@ -73,19 +74,22 @@ export default async function LocaleLayout({
           'https://www.googletagmanager.com/gtm.js?id='+i+dl;f.parentNode.insertBefore(j,f);
           })(window,document,'script','dataLayer','${GTM_ID}');
         `}</Script>
-        {/* Meta Pixel (Heidi 2026-11-29) — base code on every page, fires
-         *  PageView; conversion events can be layered on later. */}
+        {/* Meta Pixel (Heidi 2026-11-29) — PRODUCTION ONLY, same rule as
+         *  GloMap: only the real spacohk.com hostnames fire PageView, so the
+         *  test site / previews never pollute the ad account. */}
         <Script id="meta-pixel" strategy="afterInteractive">{`
-          !function(f,b,e,v,n,t,s)
-          {if(f.fbq)return;n=f.fbq=function(){n.callMethod?
-          n.callMethod.apply(n,arguments):n.queue.push(arguments)};
-          if(!f._fbq)f._fbq=n;n.push=n;n.loaded=!0;n.version='2.0';
-          n.queue=[];t=b.createElement(e);t.async=!0;
-          t.src=v;s=b.getElementsByTagName(e)[0];
-          s.parentNode.insertBefore(t,s)}(window, document,'script',
-          'https://connect.facebook.net/en_US/fbevents.js');
-          fbq('init', '${META_PIXEL_ID}');
-          fbq('track', 'PageView');
+          if (location.hostname === 'spacohk.com' || location.hostname === 'www.spacohk.com') {
+            !function(f,b,e,v,n,t,s)
+            {if(f.fbq)return;n=f.fbq=function(){n.callMethod?
+            n.callMethod.apply(n,arguments):n.queue.push(arguments)};
+            if(!f._fbq)f._fbq=n;n.push=n;n.loaded=!0;n.version='2.0';
+            n.queue=[];t=b.createElement(e);t.async=!0;
+            t.src=v;s=b.getElementsByTagName(e)[0];
+            s.parentNode.insertBefore(t,s)}(window, document,'script',
+            'https://connect.facebook.net/en_US/fbevents.js');
+            fbq('init', '${META_PIXEL_ID}');
+            fbq('track', 'PageView');
+          }
         `}</Script>
         {/* GloMap embed — PRODUCTION ONLY (Heidi 2026-09-30): loading it on
          *  the test site would pollute GloMap with fake / wrong-URL hits,
@@ -110,17 +114,20 @@ export default async function LocaleLayout({
             style={{ display: 'none', visibility: 'hidden' }}
           />
         </noscript>
-        {/* Meta Pixel (noscript) */}
-        <noscript>
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img
-            height="1"
-            width="1"
-            style={{ display: 'none' }}
-            alt=""
-            src={`https://www.facebook.com/tr?id=${META_PIXEL_ID}&ev=PageView&noscript=1`}
-          />
-        </noscript>
+        {/* Meta Pixel (noscript) — server-rendered, so gate on the Vercel
+         *  environment instead of the hostname (production deploys only). */}
+        {isProductionDeploy && (
+          <noscript>
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              height="1"
+              width="1"
+              style={{ display: 'none' }}
+              alt=""
+              src={`https://www.facebook.com/tr?id=${META_PIXEL_ID}&ev=PageView&noscript=1`}
+            />
+          </noscript>
+        )}
 
         {gtagId && (
           <>
