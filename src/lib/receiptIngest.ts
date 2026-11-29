@@ -540,6 +540,7 @@ export async function runReceiptIngest(opts: { maxFiles?: number; budgetMs?: num
   const started = Date.now();
   const deadlineAt = started + (opts.budgetMs ?? 40_000);
   const cfg = await getReceiptsConfig();
+  if (cfg.receiptsPaused) return { skipped: 'paused' };
   if (cfg.branchFolders.length === 0) return { skipped: 'no branch folder chosen' };
   const summary: IngestSummary = {};
   try {

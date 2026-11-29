@@ -22,6 +22,8 @@ export async function POST(req: NextRequest) {
     /** Booking mirror (2026-11-28): the workbook + first month for one branch. */
     bookingMirrorForBranch?: { branchKey: string; excel: { itemId: string; name?: string; path?: string }; fromMonth: string; idColumn?: string };
     clearBookingMirrorForBranch?: string;
+    /** 單據同步暫停掣 (2026-11-29). */
+    receiptsPaused?: boolean;
   };
   try { body = await req.json(); } catch { return NextResponse.json({ error: 'bad json' }, { status: 400 }); }
   const current = await getReceiptsConfig();
@@ -104,6 +106,10 @@ export async function POST(req: NextRequest) {
         fromMonth: String(m.fromMonth), env: mirrorEnv(), idColumn, chosenAt: FieldValue.serverTimestamp(),
       };
       patch.bookingMirror = { ...(patch.bookingMirror || current.bookingMirror || {}), [String(m.branchKey)]: target };
+    }
+    if (typeof body.receiptsPaused === 'boolean') {
+      patch.receiptsPaused = body.receiptsPaused;
+      patch.receiptsPausedAt = body.receiptsPaused ? FieldValue.serverTimestamp() : null;
     }
     if (body.excel && body.excel.itemId) {
       const t = parseTarget(body.excel);
