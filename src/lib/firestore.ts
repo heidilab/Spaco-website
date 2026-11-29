@@ -537,6 +537,7 @@ export async function updateBookingDateTime(
           : incomingAddOns,
         venueForPricing,
         venueChanged ? null : booking.addOns,
+        next.date,
       );
       if (next.addOns) patch.addOns = addOns;
       const peakRule = resolvePeakRule(await getPeakDay(next.date), targetVenueId);
@@ -556,6 +557,7 @@ export async function updateBookingDateTime(
         // 商業租場: the agreed rent stays; only add-ons follow the formula.
         // (Changing it = editing 消費小計, which folds into baseCharge.)
         fixedRentOf(booking),
+        next.date,
       );
 
       // Preserve any promo discount the customer had applied. We re-apply

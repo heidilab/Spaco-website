@@ -234,13 +234,13 @@ export async function updateBookingServer(
       const incoming = next.addOns ?? booking.addOns ?? [];
       const addOns = stampAddOnPrices(
         venueChanged ? incoming.map((a) => { if (typeof a.options?.unitPrice !== 'number') return a; const o = { ...a.options }; delete o.unitPrice; return { ...a, options: o }; }) : incoming,
-        venueForPricing, venueChanged ? null : booking.addOns,
+        venueForPricing, venueChanged ? null : booking.addOns, next.date,
       );
       if (next.addOns) patch.addOns = addOns;
       const peakRule = resolvePeakRule(peakCfg, targetVenueId);
       if (peakRule?.forceWeekendRate && !isWeekend) isWeekend = true;
       patch.isWeekend = isWeekend;
-      const computed = calculatePricing(venueForPricing, isWeekend, hours, guests, addOns, children, peakRule?.surchargePerHead || 0, booking.peakSurchargeOverride, fixedRentOf(booking));
+      const computed = calculatePricing(venueForPricing, isWeekend, hours, guests, addOns, children, peakRule?.surchargePerHead || 0, booking.peakSurchargeOverride, fixedRentOf(booking), next.date);
 
       // Promo rescaled against the new bill (per_pax / percent / free_drinks).
       let promoDiscount = booking.promoDiscount || 0;

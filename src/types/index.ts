@@ -125,6 +125,12 @@ export interface AddOnOptions {
    *  shisha prices does not re-price the booking; dropped and recomputed
    *  when staff change the selection. Never accepted from a customer. */
   soldTotal?: number;
+  /** 美食到會: the percent of the tier price `soldTotal` was computed with
+   *  for the booking's date (lib/cateringDiscount; 100 = full price),
+   *  stamped beside soldTotal so finance can read which 按送貨日期折扣
+   *  the order got. A stored total is kept only while the date still
+   *  carries this pct. Never accepted from a customer. */
+  cateringDiscountPct?: number;
   /** How many shisha pipes (1 or 2). Constrained by venue (max 2). */
   pipes?: number;
   /** Flavor variant ids picked, one per head (so length === quantity). */

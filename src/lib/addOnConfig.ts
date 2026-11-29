@@ -13,6 +13,8 @@
 // Empty settings = the catalog exactly as coded, so a missing or
 // unreadable doc can never change a price.
 
+import { sanitizeCateringDateDiscounts, type CateringDateDiscount } from './cateringDiscount';
+
 export interface AddOnMenu {
   zh: string[];
   en: string[];
@@ -103,6 +105,10 @@ export interface AddOnSetting {
   extraDishFee?: number;
   /** Door-to-door delivery fee. */
   doorstepFee?: number;
+  /** 按送貨日期折扣 — date ranges on which the tier price is discounted
+   *  (lib/cateringDiscount). Resolved by the booking date, never the
+   *  order date. */
+  dateDiscounts?: CateringDateDiscount[];
 
   // ── Shisha (`shisha`) ──
   /** The whole flavour list, replacing the built-in one. */
@@ -239,6 +245,8 @@ export function sanitizeAddOnConfig(raw: unknown): AddOnConfig {
       if (extra !== null) setting.extraDishFee = extra;
       const doorstep = cleanPrice(v.doorstepFee);
       if (doorstep !== null) setting.doorstepFee = doorstep;
+      const dateDiscounts = sanitizeCateringDateDiscounts(v.dateDiscounts);
+      if (dateDiscounts) setting.dateDiscounts = dateDiscounts;
     }
 
     if (id === 'shisha') {

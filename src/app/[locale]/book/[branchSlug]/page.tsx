@@ -299,9 +299,10 @@ function BookingPageInner({ venue }: { venue: Venue }) {
 
   // Pricing calculation
   const pricing = useMemo(() => {
-    return calculatePricing(venue, isWeekend, Math.max(hours, minHours), guestCount, selectedAddOns, childCount, peakRule?.surchargePerHead || 0);
+    // 到會 is priced for the delivery date (按送貨日期折扣) — pass it through.
+    return calculatePricing(venue, isWeekend, Math.max(hours, minHours), guestCount, selectedAddOns, childCount, peakRule?.surchargePerHead || 0, undefined, undefined, selectedDate);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [venue, isWeekend, hours, minHours, guestCount, childCount, selectedAddOns, peakRule, addOnCfgVersion]);
+  }, [venue, isWeekend, hours, minHours, guestCount, childCount, selectedAddOns, peakRule, addOnCfgVersion, selectedDate]);
 
   // Add-on toggle
   const toggleAddOn = (id: string) => {
@@ -602,7 +603,7 @@ function BookingPageInner({ venue }: { venue: Venue }) {
   const [cateringModalOpen, setCateringModalOpen] = useState(false);
   const cateringAddOn = selectedAddOns.find((a) => a.id === 'catering');
   const cateringSelection = cateringAddOn?.options as Partial<CateringSelection> | undefined;
-  const cateringTotal = cateringSelection ? calcCateringTotal(cateringSelection) : 0;
+  const cateringTotal = cateringSelection ? calcCateringTotal(cateringSelection, undefined, selectedDate) : 0;
 
   // BBQ helper validation — Heidi 2026-06-22 rules:
   //   - Minimum booking length 5 hours

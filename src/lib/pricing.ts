@@ -9,7 +9,8 @@ import {
   CATERING_EXTRA_CUTLERY_SET_FEE,
   CATERING_EXTRA_FOOD_TONG_FEE,
 } from './cateringMenu';
-import { cateringTiers, findCateringItem, cateringExtraDishFee, cateringDoorstepFee } from './cateringCatalog';
+import { cateringTiersOn, cateringDiscountPctOn, findCateringItem, cateringExtraDishFee, cateringDoorstepFee } from './cateringCatalog';
+import { NO_CATERING_DISCOUNT_PCT, formatCateringDiscount } from './cateringDiscount';
 import { getBookingRules, securityDepositFor } from './bookingRules';
 import {
   HOTPOT_EXTRA_SOUP_PRICE,
@@ -22,7 +23,12 @@ import {
  *  count × \$155) + addon dishes (A1-A10 own prices) + delivery
  *  (zone fee + optional \$150 doorstep) + cutlery (−\$10 no cutlery,
  *  +\$3/set extras, +\$9/tong extras). Used by both calculatePricing
- *  and the CateringPickerModal live preview. */
+ *  and the CateringPickerModal live preview.
+ *
+ *  `bookingDate` (YYYY-MM-DD) is the delivery date: the tier price is
+ *  the one 按送貨日期折扣 gives for that day (lib/cateringCatalog
+ *  cateringTiersOn). Pass it from every surface — the server never
+ *  trusts a total the client sends. */
 export function calcCateringTotal(opts: {
   tierId?: string;
   dishCodes?: string[];
@@ -31,9 +37,10 @@ export function calcCateringTotal(opts: {
   noCutlery?: boolean;
   extraCutlerySets?: number;
   extraFoodTongs?: number;
-}, config: AddOnConfig = getAddOnConfig()): number {
-  // Tier prices, the dish list and the two fees follow 附加服務管理.
-  const tier = cateringTiers(config).find((t) => t.id === opts.tierId);
+}, config: AddOnConfig = getAddOnConfig(), bookingDate?: string | null): number {
+  // Tier prices (discounted for the date), the dish list and the two
+  // fees follow 附加服務管理.
+  const tier = cateringTiersOn(bookingDate, config).find((t) => t.id === opts.tierId);
   if (!tier) return 0;
   // `dishCodes` may contain REPEATED codes — one entry per 盤 (portion),
   // so 20 portions of dish 102 = twenty '102' entries. Every entry counts
@@ -397,12 +404,14 @@ export function stampAddOnPrices<T extends { id: string; quantity: number; optio
   entries: readonly T[],
   venue: PriceVenue | null | undefined,
   keepFrom?: readonly { id: string; quantity?: number; options?: AddOnOptions }[] | null,
+  /** The booking's date (YYYY-MM-DD) — decides the 到會 按送貨日期折扣. */
+  bookingDate?: string | null,
 ): T[] {
-  return keepSoldTotals(entries, keepFrom).map((entry) => {
+  return keepSoldTotals(entries, keepFrom, bookingDate).map((entry) => {
     // 到會 / 水煙: sold as a total for the selection (see keepSoldTotals).
     if (entry.id === 'catering' || entry.id === 'shisha') {
       if (typeof entry.options?.soldTotal === 'number') return entry;
-      return { ...entry, options: { ...(entry.options || {}), soldTotal: addOnSelectionTotal(entry) } };
+      return { ...entry, options: stampSoldTotal(entry, getAddOnConfig(), bookingDate) };
     }
     if (isCustomAddOnId(entry.id)) {
       // Custom add-on: the price as for a built-in one, plus the name /
@@ -446,21 +455,38 @@ function addOnSelectionKey(entry: { id: string; quantity?: number; options?: Add
   return JSON.stringify([entry.quantity || 0, o.pipes ?? null, !!o.staffSetup]);
 }
 
-/** Today's total for a 到會 / 水煙 entry's selection. */
+/** Today's total for a 到會 / 水煙 entry's selection. For 到會 the tier
+ *  price is the one for `bookingDate` (按送貨日期折扣). */
 export function addOnSelectionTotal(
   entry: { id: string; quantity: number; options?: AddOnOptions },
   config: AddOnConfig = getAddOnConfig(),
+  bookingDate?: string | null,
 ): number {
-  if (entry.id === 'catering') return calcCateringTotal(entry.options || {}, config);
+  if (entry.id === 'catering') return calcCateringTotal(entry.options || {}, config, bookingDate);
   const heads = entry.quantity;
   const pipes = Math.min(SHISHA_MAX_PIPES, Math.max(1, entry.options?.pipes ?? Math.min(2, heads)));
   return calcShishaPrice(pipes, heads, !!entry.options?.staffSetup, config);
 }
 
-/** What a 到會 / 水煙 entry costs: the total it was sold at, else today's. */
-export function addOnEntryTotal(entry: { id: string; quantity: number; options?: AddOnOptions }): number {
+/** The options of a 到會 / 水煙 entry with today's total stamped on it —
+ *  and, for 到會, the pct of the tier price that total used for the
+ *  booking's date, so finance can tell a 75折 order from a full-price
+ *  one (AddOnOptions.cateringDiscountPct). */
+export function stampSoldTotal(
+  entry: { id: string; quantity: number; options?: AddOnOptions },
+  config: AddOnConfig = getAddOnConfig(),
+  bookingDate?: string | null,
+): AddOnOptions {
+  const options: AddOnOptions = { ...(entry.options || {}), soldTotal: addOnSelectionTotal(entry, config, bookingDate) };
+  if (entry.id === 'catering') options.cateringDiscountPct = cateringDiscountPctOn(bookingDate, config);
+  return options;
+}
+
+/** What a 到會 / 水煙 entry costs: the total it was sold at, else today's
+ *  (for 到會, today's price for `bookingDate`). */
+export function addOnEntryTotal(entry: { id: string; quantity: number; options?: AddOnOptions }, bookingDate?: string | null): number {
   const sold = entry.options?.soldTotal;
-  return typeof sold === 'number' && Number.isFinite(sold) && sold >= 0 ? sold : addOnSelectionTotal(entry);
+  return typeof sold === 'number' && Number.isFinite(sold) && sold >= 0 ? sold : addOnSelectionTotal(entry, getAddOnConfig(), bookingDate);
 }
 
 /**
@@ -468,21 +494,31 @@ export function addOnEntryTotal(entry: { id: string; quantity: number; options?:
  * keeps the total stored on the booking only while its selection is the
  * same; a changed selection loses it and is priced at today's prices.
  * Whatever soldTotal the incoming entry carries is never trusted.
+ *
+ * 到會 is also priced by delivery date (按送貨日期折扣): a stored total
+ * stamped with a `cateringDiscountPct` stays only while `bookingDate`
+ * still carries that pct — move the booking from a 75折 day to a
+ * full-price one and the supplier charges full price, so the booking is
+ * re-priced. A total stamped before this existed (no pct) is kept as is.
  */
 export function keepSoldTotals<T extends { id: string; quantity: number; options?: AddOnOptions }>(
   entries: readonly T[],
   keepFrom?: readonly { id: string; quantity?: number; options?: AddOnOptions }[] | null,
+  bookingDate?: string | null,
 ): T[] {
   return entries.map((entry) => {
     if (entry.id !== 'catering' && entry.id !== 'shisha') return entry;
     const stored = keepFrom?.find((a) => a.id === entry.id);
-    const kept = stored && typeof stored.options?.soldTotal === 'number'
-      && addOnSelectionKey(stored) === addOnSelectionKey(entry)
-      ? stored.options.soldTotal
-      : undefined;
-    if (kept === entry.options?.soldTotal) return entry;
+    const sameSelection = !!stored && typeof stored.options?.soldTotal === 'number'
+      && addOnSelectionKey(stored) === addOnSelectionKey(entry);
+    const storedPct = entry.id === 'catering' ? stored?.options?.cateringDiscountPct : undefined;
+    const sameDiscount = typeof storedPct !== 'number' || storedPct === cateringDiscountPctOn(bookingDate);
+    const kept = sameSelection && sameDiscount ? stored?.options?.soldTotal : undefined;
+    const keptPct = typeof kept === 'number' ? storedPct : undefined;
+    if (kept === entry.options?.soldTotal && keptPct === entry.options?.cateringDiscountPct) return entry;
     const options = { ...(entry.options || {}) };
     if (typeof kept === 'number') options.soldTotal = kept; else delete options.soldTotal;
+    if (typeof keptPct === 'number') options.cateringDiscountPct = keptPct; else delete options.cateringDiscountPct;
     return { ...entry, options };
   });
 }
@@ -862,6 +898,10 @@ export function calculatePricing(
    *  IS the venue charge — no per-head formula and no peak surcharge;
    *  add-ons are priced as usual. */
   fixedRent?: number | null,
+  /** The booking's date (YYYY-MM-DD). Decides the 美食到會 按送貨日期折扣
+   *  for a catering entry that has no soldTotal stamped yet (a live
+   *  preview); a stamped entry keeps its total regardless. */
+  bookingDate?: string | null,
 ): PricingCalculation {
   const tier = isWeekend ? venue.pricing.weekend : venue.pricing.weekday;
   const adults = Math.max(0, guests - childCount);
@@ -962,15 +1002,23 @@ export function calculatePricing(
         extraCutlerySets?: number;
         extraFoodTongs?: number;
       } | undefined;
-      // The total this selection was sold at, else today's prices.
-      const cost = addOnEntryTotal(selected);
+      // The total this selection was sold at, else today's prices for
+      // the booking's date.
+      const cost = addOnEntryTotal(selected, bookingDate);
       if (cost > 0) {
         addOnTotal += cost;
         const tierLbl = opts?.tierId ? ` (${opts.tierId})` : '';
+        // 按送貨日期折扣: the pct the total was sold with, else the date's.
+        const pct = typeof selected.options?.cateringDiscountPct === 'number'
+          ? selected.options.cateringDiscountPct
+          : cateringDiscountPctOn(bookingDate);
+        const discountLbl = pct < NO_CATERING_DISCOUNT_PCT
+          ? { zh: `（${formatCateringDiscount(pct, 'zh')}）`, en: ` (${formatCateringDiscount(pct, 'en')})` }
+          : { zh: '', en: '' };
         breakdown.push({
           label: {
-            zh: `美食到會服務${tierLbl}`,
-            en: `Catering Service${tierLbl}`,
+            zh: `美食到會服務${tierLbl}${discountLbl.zh}`,
+            en: `Catering Service${tierLbl}${discountLbl.en}`,
           },
           amount: cost,
         });

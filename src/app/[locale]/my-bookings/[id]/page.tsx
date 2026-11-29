@@ -204,6 +204,8 @@ export default function MyBookingDetailPage() {
                     booking.childCount ?? 0,
                     resolvePeakRule(peakCfg, booking.venueId)?.surchargePerHead || 0,
                     booking.peakSurchargeOverride,
+                    undefined,
+                    booking.date,
                   ).breakdown.slice(1) // drop "場地費" — already accounted for in subtotal line below
                 : [];
               return (

@@ -51,7 +51,7 @@ export function validateAddOns(value: unknown, packageSlug?: string): BookingRec
     // a staff concession. A customer who could send it would pay for 1
     // guest's BBQ instead of everyone's — drop it from customer requests.
     const options = a.options && typeof a.options === 'object' ? { ...(a.options as AddOnOptions) } : undefined;
-    if (options) { delete options.pax; delete options.unitPrice; delete options.soldTotal; }
+    if (options) { delete options.pax; delete options.unitPrice; delete options.soldTotal; delete options.cateringDiscountPct; }
     // Custom add-ons: what they are is stamped by the server, never sent.
     if (options && isCustomAddOnId(a.id)) { delete options.customName; delete options.customPrice; delete options.customUnit; delete options.customCategory; }
     return { id: a.id, quantity, ...(options ? { options } : {}) };

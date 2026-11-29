@@ -337,7 +337,7 @@ export default function AdminNewBookingPage() {
   const isWeekend = calendarWeekend || peakRule?.forceWeekendRate === true;
   const pricing = venue
     ? calculatePricing(venue, isWeekend, hours, guestCount, selectedAddOnList, childCount, peakRule?.surchargePerHead || 0, peakOverride,
-        isCommercial ? commercialRentNum : undefined)
+        isCommercial ? commercialRentNum : undefined, date)
     : null;
 
   // Mirror the customer-facing pricing flow exactly so admin-issued
@@ -558,7 +558,7 @@ export default function AdminNewBookingPage() {
           adultCount,
           childCount,
           isWeekend,
-          addOns: isAirbnb ? [] : (packageSlug ? selectedAddOnList : stampAddOnPrices(selectedAddOnList, venue)),
+          addOns: isAirbnb ? [] : (packageSlug ? selectedAddOnList : stampAddOnPrices(selectedAddOnList, venue, null, date)),
           hasBYOFood,
           ...(peakOverride !== null && !isAirbnb ? { peakSurchargeOverride: peakOverride } : {}),
           pricing: isAirbnb
@@ -631,7 +631,7 @@ export default function AdminNewBookingPage() {
         childCount,
         isWeekend,
         // Sold at today's prices — kept if prices change before the claim.
-        addOns: packageSlug ? selectedAddOnList : stampAddOnPrices(selectedAddOnList, venue),
+        addOns: packageSlug ? selectedAddOnList : stampAddOnPrices(selectedAddOnList, venue, null, date),
         hasBYOFood,
         ...(peakOverride !== null ? { peakSurchargeOverride: peakOverride } : {}),
         pricing: {
@@ -1290,8 +1290,8 @@ export default function AdminNewBookingPage() {
                         {isCatering && cateringSelection && (
                           <p className="text-xs text-pink font-semibold mt-1">
                             {locale === 'zh'
-                              ? `已揀 ${(cateringSelection.dishCodes || []).length} 盤 · ${cateringSelection.tierId} · 小計 HK$${calcCateringTotal(cateringSelection).toLocaleString()}`
-                              : `${(cateringSelection.dishCodes || []).length} portions · ${cateringSelection.tierId} · HK$${calcCateringTotal(cateringSelection).toLocaleString()}`}
+                              ? `已揀 ${(cateringSelection.dishCodes || []).length} 盤 · ${cateringSelection.tierId} · 小計 HK$${calcCateringTotal(cateringSelection, undefined, date).toLocaleString()}`
+                              : `${(cateringSelection.dishCodes || []).length} portions · ${cateringSelection.tierId} · HK$${calcCateringTotal(cateringSelection, undefined, date).toLocaleString()}`}
                           </p>
                         )}
                       </div>

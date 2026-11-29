@@ -157,7 +157,8 @@ export async function POST(req: NextRequest) {
     const blocked = requestedAddOns.find((a: { id: string }) => addOnBlockedBySettings(a.id, venue.id));
     if (blocked) return NextResponse.json({ error: 'ADDON_UNAVAILABLE', addOnId: blocked.id }, { status: 400 });
   }
-  const addOns = rest.packageSlug ? requestedAddOns : stampAddOnPrices(requestedAddOns, venue);
+  // 到會 is priced for the DELIVERY date (按送貨日期折扣) — never from a total the client sends.
+  const addOns = rest.packageSlug ? requestedAddOns : stampAddOnPrices(requestedAddOns, venue, null, String(date));
   if (!draftId && !rest.packageSlug) {
     const hotpotError = hotpotSelectionError(addOns, hotpotEquiv);
     if (hotpotError) throw new BookingInputError(hotpotError);
@@ -217,7 +218,7 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ error: 'PEAK_MIN_HOURS', min: effectiveMinHours(venue.minHours[tierKey], peakRule) }, { status: 400 });
       }
     }
-    const computed = calculatePricing(venue, isWeekend, hours, guestCount, addOns, childCount, peakRule?.surchargePerHead || 0, draftSurchargeOverride);
+    const computed = calculatePricing(venue, isWeekend, hours, guestCount, addOns, childCount, peakRule?.surchargePerHead || 0, draftSurchargeOverride, undefined, String(date));
     sanitizedPricing = {
       baseCharge: computed.baseCharge,
       addOnTotal: computed.addOnTotal,

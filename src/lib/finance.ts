@@ -158,7 +158,7 @@ export function addOnRevenueForBooking(
   // 到會 / 水煙: the total the selection was sold at, else today's prices
   // (pricing.addOnEntryTotal) — a later price change in 附加服務管理 must
   // not move an old booking's money.
-  if (addOnId === 'catering') return addOnEntryTotal(entry);
+  if (addOnId === 'catering') return addOnEntryTotal(entry, booking.date);
   if (addOnId === 'early-setup') {
     // The per-hour price stamped when it was sold, else the built-in map.
     const perHour = addOnEntryUnitPrice(entry, { id: booking.venueId });

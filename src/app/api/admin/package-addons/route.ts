@@ -83,9 +83,10 @@ export async function POST(req: NextRequest) {
   // from "remove" (null)).
   const hasCateringField = 'catering' in body;
   const oldCat = booking.addOns?.find((a) => a.id === 'catering');
-  const oldCatTotal = oldCat ? calcCateringTotal(oldCat.options || {}) : 0;
+  // Both priced for the booking's date (按送貨日期折扣), today's prices.
+  const oldCatTotal = oldCat ? calcCateringTotal(oldCat.options || {}, undefined, booking.date) : 0;
   const newCatOptions = hasCateringField ? body.catering : (oldCat?.options ?? null);
-  const newCatTotal = newCatOptions ? calcCateringTotal(newCatOptions) : 0;
+  const newCatTotal = newCatOptions ? calcCateringTotal(newCatOptions, undefined, booking.date) : 0;
   const cateringDiff = newCatTotal - oldCatTotal;
   const cateringChanged = hasCateringField
     && (JSON.stringify(newCatOptions ?? null) !== JSON.stringify(oldCat?.options ?? null));

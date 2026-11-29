@@ -221,6 +221,7 @@ export default function ModifyBookingPage() {
       resolvePeakRule(peakCfg, booking.venueId)?.surchargePerHead || 0,
       booking.peakSurchargeOverride,
       fixedRentOf(booking),
+      booking.date,
     );
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [venue, booking, cart, newGuestCount, childCount, newHours, peakCfg, addOnCfgVersion]);
@@ -235,8 +236,8 @@ export default function ModifyBookingPage() {
   // Catering diff (package flow) — new total vs what's already booked.
   const pkgCateringDiff = isPackage
     ? Math.max(0,
-        (cartCatering ? calcCateringTotal(cartCatering.options || {}) : 0)
-        - (bookedCatering ? calcCateringTotal(bookedCatering.options || {}) : 0))
+        (cartCatering ? calcCateringTotal(cartCatering.options || {}, undefined, booking?.date) : 0)
+        - (bookedCatering ? calcCateringTotal(bookedCatering.options || {}, undefined, booking?.date) : 0))
     : 0;
   const subtotalDiff = isPackage
     ? pkgSetupDiff + pkgCateringDiff
@@ -631,7 +632,7 @@ export default function ModifyBookingPage() {
               // of a quantity stepper. Add/expand only (≥48h lead time).
               if (a.id === 'catering') {
                 const cateringLocked = !canAddFood && !bookedCatering;
-                const cartTotal = cartCatering ? calcCateringTotal(cartCatering.options || {}) : 0;
+                const cartTotal = cartCatering ? calcCateringTotal(cartCatering.options || {}, undefined, booking?.date) : 0;
                 return (
                   <div key={a.id} className={`glass-card p-5 ${pkgCateringDiff > 0 ? 'border-accent/40 bg-accent/5' : ''} ${cateringLocked ? 'opacity-50' : ''}`}>
                     <div className="flex items-start justify-between gap-4">

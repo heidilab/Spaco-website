@@ -3,7 +3,8 @@
 import type { BookingRecord, AddOnOptions } from '@/types';
 import { discountedSubtotal } from './bookingMoney';
 import { addOnEntryTotal, addOnEntryUnitPrice, addOnPartialPax, getShishaFlavorLabel, shishaPrices, customAddOnSetting, customAddOnEntryCost } from './pricing';
-import { cateringTiers, findCateringItem, cateringExtraDishFee, cateringDoorstepFee } from './cateringCatalog';
+import { cateringTiersOn, findCateringItem, cateringExtraDishFee, cateringDoorstepFee } from './cateringCatalog';
+import { NO_CATERING_DISCOUNT_PCT, formatCateringDiscount } from './cateringDiscount';
 import { HOTPOT_EXTRA_SOUP_PRICE, hotpotSoupBases, hotpotSoupSlots, hotpotSoupSummary } from './hotpot';
 import { getDecorationById } from './decorations';
 import {
@@ -896,7 +897,15 @@ export function buildStaffSupplierOrderEmail(params: {
   const catering = booking.addOns?.find((a) => a.id === 'catering');
   if (catering) {
     const opts = (catering.options || {}) as AddOnOptions;
-    const tier = cateringTiers().find((t) => t.id === opts.tierId);
+    // The tier price for the DELIVERY date (按送貨日期折扣); the pct the
+    // booking was sold with, when stamped, names the discount.
+    const tier = cateringTiersOn(booking.date).find((t) => t.id === opts.tierId);
+    const soldPct = typeof opts.cateringDiscountPct === 'number' ? opts.cateringDiscountPct : (tier?.discountPct ?? NO_CATERING_DISCOUNT_PCT);
+    const tierPriceLine = tier
+      ? (soldPct < NO_CATERING_DISCOUNT_PCT
+          ? `HK$${tier.price.toLocaleString()}（原價 HK$${tier.basePrice.toLocaleString()}，${formatCateringDiscount(soldPct, 'zh')}，按送貨日期計）`
+          : `HK$${tier.price.toLocaleString()}`)
+      : '—';
     const zone = CATERING_DELIVERY_ZONES.find((z) => z.id === opts.deliveryZoneId);
     // dishCodes carries one entry PER PORTION — the same code repeats when
     // the customer orders multiple 盤 of a dish. GROUP with ×N for the
@@ -921,7 +930,7 @@ export function buildStaffSupplierOrderEmail(params: {
       ? `<strong style="color:#B45309;">⏰ 送貨時間：${opts.deliveryTime}</strong>（客人會喺場地內接收,請供應商當日聯絡客人 ${booking.whatsappPhone || ''}）`
       : '<strong style="color:#991B1B;">⚠️ 客人未揀送貨時間,須跟進</strong>';
     const lines = [
-      `• 套餐：${tier?.paxRange.min}-${tier?.paxRange.max} 人 / 任選 ${tier?.pickCount} 盤 / HK$${tier?.price.toLocaleString()}`,
+      `• 套餐：${tier?.paxRange.min}-${tier?.paxRange.max} 人 / 任選 ${tier?.pickCount} 盤 / ${tierPriceLine}`,
       `• 已揀 ${nonAddonPortions} 盤主菜${nonAddonPortions > (tier?.pickCount ?? 0) ? `（額外 ${nonAddonPortions - (tier?.pickCount ?? 0)} 盤 × HK$${cateringExtraDishFee()}）` : ''}：${dishLinesByCategory}`,
       addonDishes.length > 0 ? `• 追加款式：${addonLines}` : '',
       `• 送貨區：${zone?.label.zh || '—'}${zone?.fee ? ` (+HK$${zone.fee})` : ''}${opts.doorstepDelivery ? ` / 上門交收 (+$${cateringDoorstepFee()})` : ' / 樓下交收'}`,

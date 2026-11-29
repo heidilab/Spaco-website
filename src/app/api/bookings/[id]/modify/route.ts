@@ -204,7 +204,7 @@ export async function POST(
   // package, not the catalog.
   const reqAddOns: CartEntry[] = booking.packageSlug
     ? soupedAddOns
-    : stampAddOnPrices(soupedAddOns, venue, booking.addOns);
+    : stampAddOnPrices(soupedAddOns, venue, booking.addOns, booking.date);
   // Newly ADDING a hotpot package (or an extra soup base) must come with
   // a complete soup choice; a package booked earlier without one is left
   // for CS to follow up rather than blocking an unrelated change.
@@ -266,8 +266,9 @@ export async function POST(
     if (oldCat && !newCat) {
       return NextResponse.json({ error: 'addon-only-increase' }, { status: 400 });
     }
-    const oldCatTotal = oldCat ? calcCateringTotal(oldCat.options || {}) : 0;
-    const newCatTotal = newCat ? calcCateringTotal(newCat.options || {}) : 0;
+    // Both priced for the booking's date (按送貨日期折扣), today's prices.
+    const oldCatTotal = oldCat ? calcCateringTotal(oldCat.options || {}, undefined, booking.date) : 0;
+    const newCatTotal = newCat ? calcCateringTotal(newCat.options || {}, undefined, booking.date) : 0;
     const cateringDiff = newCatTotal - oldCatTotal;
     if (cateringDiff < 0) {
       return NextResponse.json({ error: 'not-an-increase' }, { status: 400 });
@@ -363,6 +364,7 @@ export async function POST(
     venue, booking.isWeekend, hours, newGuestCount, reqAddOns, childCount,
     peakRule?.surchargePerHead || 0, booking.peakSurchargeOverride,
     fixedRentOf(booking), // 商業租場 keeps its agreed rent
+    booking.date,
   );
 
   // Recompute the promo against the NEW pax / subtotal by reloading the

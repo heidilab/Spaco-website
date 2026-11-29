@@ -34,12 +34,16 @@ import {
 import { addOns as ADDON_CATALOG, builtInAddOnMenu, builtInAddOnPrice, shishaPrices } from '@/lib/pricing';
 import { CATERING_CATEGORIES } from '@/lib/cateringMenu';
 import { cateringItemsAll, cateringTiers, cateringExtraDishFee, cateringDoorstepFee } from '@/lib/cateringCatalog';
+import { cateringDiscountOverlaps, discountedCateringTierPrice, isIsoDate, type CateringDateDiscount } from '@/lib/cateringDiscount';
 import type { Venue } from '@/types';
 import { Package, Loader2, Check, RotateCcw, Plus, Trash2, ArrowUp, ArrowDown } from 'lucide-react';
 
 interface Pair { zh: string; en: string }
 interface DishRow { code: string; category: string; zh: string; en: string; price: string; hidden: boolean; tags?: string[] }
 interface FlavorRow { id: string; zh: string; en: string; hidden: boolean }
+/** One 按送貨日期折扣 row as staff edit it (lib/cateringDiscount). `exact`
+ *  = the per-tier price inputs are open (the supplier's own figures). */
+interface DiscountRow { start: string; end: string; pct: string; note: string; tierPrices: Record<string, string>; exact: boolean }
 type ShishaPriceKey = 'onePipe' | 'twoPipes' | 'extraHead' | 'staffSetup';
 
 /** A custom add-on's own fields (lib/addOnConfig CustomAddOnSetting). */
@@ -61,6 +65,7 @@ interface Draft {
   tierPrices: Record<string, string>;
   extraDishFee: string;
   doorstepFee: string;
+  dateDiscounts: DiscountRow[];
   // 水煙
   flavors: FlavorRow[];
   shisha: Record<ShishaPriceKey, string>;
@@ -113,6 +118,13 @@ function draftFrom(id: string, config: AddOnConfig): Draft {
     tierPrices: Object.fromEntries(Object.entries(setting?.tierPrices || {}).map(([k, v]) => [k, String(v)])),
     extraDishFee: typeof setting?.extraDishFee === 'number' ? String(setting.extraDishFee) : '',
     doorstepFee: typeof setting?.doorstepFee === 'number' ? String(setting.doorstepFee) : '',
+    dateDiscounts: id === 'catering'
+      ? (setting?.dateDiscounts || []).map((r) => ({
+          start: r.start, end: r.end, pct: String(r.pct), note: r.note || '',
+          tierPrices: Object.fromEntries(Object.entries(r.tierPrices || {}).map(([k, v]) => [k, String(v)])),
+          exact: !!r.tierPrices && Object.keys(r.tierPrices).length > 0,
+        }))
+      : [],
     flavors: id === 'shisha'
       ? (setting?.flavors?.map((f) => ({ id: f.id, zh: f.zh, en: f.en, hidden: !!f.hidden })) || builtInFlavors())
       : [],
@@ -179,6 +191,20 @@ function settingFrom(id: string, d: Draft): AddOnSetting {
     if (extra !== null && extra !== cateringExtraDishFee(NO_SETTINGS)) s.extraDishFee = extra;
     const door = num(d.doorstepFee);
     if (door !== null && door !== cateringDoorstepFee(NO_SETTINGS)) s.doorstepFee = door;
+    const discounts: CateringDateDiscount[] = [];
+    for (const r of d.dateDiscounts) {
+      const pct = num(r.pct);
+      if (!isIsoDate(r.start) || !isIsoDate(r.end) || pct === null || pct <= 0 || pct > 100) continue;
+      const row: CateringDateDiscount = { start: r.start, end: r.end, pct };
+      if (r.note.trim()) row.note = r.note.trim();
+      if (r.exact) {
+        const prices: Record<string, number> = {};
+        for (const [tierId, v] of Object.entries(r.tierPrices)) { const n = num(v); if (n !== null) prices[tierId] = n; }
+        if (Object.keys(prices).length > 0) row.tierPrices = prices;
+      }
+      discounts.push(row);
+    }
+    if (discounts.length > 0) s.dateDiscounts = discounts;
   }
   if (id === 'shisha') {
     if (flavorKey(d.flavors) !== flavorKey(builtInFlavors())) {
@@ -211,6 +237,16 @@ function problemsOf(id: string, d: Draft, zh: boolean): string[] {
     if (d.dishes.some((r) => !r.code.trim() || !r.zh.trim())) out.push(zh ? '到會：有菜式未填編號或者中文名' : 'Catering: a dish has no code or Chinese name');
     const dup = Array.from(new Set(dupes(codes)));
     if (dup.length) out.push(zh ? `到會：編號重複（${dup.join('、')}）` : `Catering: duplicate codes (${dup.join(', ')})`);
+    // 按送貨日期折扣 rows: dates in order, a 折 between 1 and 100, no overlap.
+    d.dateDiscounts.forEach((r, i) => {
+      const n = i + 1;
+      const pct = num(r.pct);
+      if (!isIsoDate(r.start) || !isIsoDate(r.end)) out.push(zh ? `到會日期折扣第 ${n} 行：未填開始或結束日期` : `Catering date discount row ${n}: start or end date missing`);
+      else if (r.start > r.end) out.push(zh ? `到會日期折扣第 ${n} 行：結束日期早過開始日期` : `Catering date discount row ${n}: end date is before start date`);
+      if (pct === null || pct <= 0 || pct > 100) out.push(zh ? `到會日期折扣第 ${n} 行：折扣要填 1–100（例如 75 = 75折）` : `Catering date discount row ${n}: discount must be 1–100 (e.g. 75 = pay 75%)`);
+    });
+    const overlap = cateringDiscountOverlaps(d.dateDiscounts);
+    if (overlap.length) out.push(zh ? `到會日期折扣：第 ${overlap.map((i) => i + 1).join('、')} 行嘅日期範圍重疊，請改到唔重疊` : `Catering date discounts: rows ${overlap.map((i) => i + 1).join(', ')} overlap — adjust the dates`);
   }
   if (id === 'shisha') {
     const ids = d.flavors.map((f) => f.id.trim());
@@ -420,6 +456,7 @@ export default function AddOnsAdminPage() {
               priced && d.price.trim() !== '' ? `$${d.price}` : null,
               setting?.menu ? (zh ? '自訂菜單' : 'custom menu') : null,
               a.id === 'catering' ? (zh ? `${d.dishes.filter((r) => !r.hidden).length} 款菜式` : `${d.dishes.filter((r) => !r.hidden).length} dishes`) : null,
+              a.id === 'catering' && d.dateDiscounts.length > 0 ? (zh ? `${d.dateDiscounts.length} 段日期折扣` : `${d.dateDiscounts.length} date discounts`) : null,
               a.id === 'shisha' ? (zh ? `${d.flavors.filter((f) => !f.hidden).length} 款口味` : `${d.flavors.filter((f) => !f.hidden).length} flavours`) : null,
             ].filter(Boolean).join(' · ');
             return (
@@ -586,6 +623,83 @@ export default function AddOnsAdminPage() {
                             {priceField(zh ? '上門交收' : 'Door-to-door', d.doorstepFee, cateringDoorstepFee(NO_SETTINGS), (v) => patch(a.id, { doorstepFee: v }))}
                           </div>
                           <p className="text-xs text-gray-400 mt-1">{zh ? '灰色數字係原本價錢；留空即係照用。' : 'Grey = the built-in price; leave blank to keep it.'}</p>
+                        </div>
+
+                        {/* ── 按送貨日期折扣 ── */}
+                        <div>
+                          <SectionTitle>{zh ? `日期折扣（按送貨／訂場日期計，${d.dateDiscounts.length} 段）` : `Date discounts (by delivery / booking date, ${d.dateDiscounts.length})`}</SectionTitle>
+                          <p className="text-xs text-gray-500 mb-2">
+                            {zh
+                              ? '供應商按送貨日期俾折扣（唔係落單日期）。填開始、結束日期同折扣（75 = 75折，88 = 88折）；折扣只計人數套餐價，額外每盤同追加款式照原價。客人同客服開單揀到呢啲日子，套餐價會自動顯示刪除線原價＋折後價。'
+                              : 'The supplier discounts by DELIVERY date (not order date). Enter the first and last date and the percentage of the tier price to charge (75 = pay 75%). Only the group-size tier price is discounted; extra dishes and add-on dishes stay at full price. Customers and staff picking these dates see the original price struck through with the discounted one.'}
+                          </p>
+                          {(() => {
+                            const overlapRows = new Set(cateringDiscountOverlaps(d.dateDiscounts));
+                            const tiersNow = cateringTiers(items); // staff-set base prices as drafted
+                            const setRow = (i: number, p: Partial<DiscountRow>) => patch(a.id, { dateDiscounts: d.dateDiscounts.map((x, j) => (j === i ? { ...x, ...p } : x)) });
+                            return (
+                              <>
+                                <div className="hidden md:grid grid-cols-[9.5rem,9.5rem,6rem,1fr,2rem] gap-2 text-xs text-gray-500 mb-1 px-1">
+                                  <span>{zh ? '開始日期' : 'From'}</span><span>{zh ? '結束日期' : 'To'}</span><span>{zh ? '折扣（折）' : 'Pay %'}</span><span>{zh ? '備註（可選）' : 'Note (optional)'}</span><span />
+                                </div>
+                                <div className="space-y-1.5">
+                                  {d.dateDiscounts.map((r, i) => {
+                                    const pct = num(r.pct);
+                                    const rule: CateringDateDiscount | null = pct !== null && pct > 0 && pct <= 100 ? { start: r.start, end: r.end, pct } : null;
+                                    const bad = overlapRows.has(i) || (isIsoDate(r.start) && isIsoDate(r.end) && r.start > r.end);
+                                    return (
+                                      <div key={i} className={`rounded-lg p-1.5 ${bad ? 'bg-red-50 ring-1 ring-red-300' : 'bg-gray-50'}`}>
+                                        <div className="grid grid-cols-2 md:grid-cols-[9.5rem,9.5rem,6rem,1fr,2rem] gap-2 items-center">
+                                          <input type="date" value={r.start} onChange={(e) => setRow(i, { start: e.target.value })} className={INPUT} />
+                                          <input type="date" value={r.end} onChange={(e) => setRow(i, { end: e.target.value })} className={INPUT} />
+                                          <input type="number" min={1} max={100} step="0.5" value={r.pct} onChange={(e) => setRow(i, { pct: e.target.value })} placeholder="75" className={INPUT} />
+                                          <input value={r.note} onChange={(e) => setRow(i, { note: e.target.value })} placeholder={zh ? '例如：聖誕早鳥' : 'e.g. Christmas early bird'} className={INPUT} />
+                                          <button type="button" onClick={() => patch(a.id, { dateDiscounts: d.dateDiscounts.filter((_, j) => j !== i) })} className="p-1.5 rounded text-gray-400 hover:text-red-600 hover:bg-red-50 justify-self-end" title={zh ? '刪除' : 'Remove'}><Trash2 className="w-3.5 h-3.5" /></button>
+                                        </div>
+                                        <div className="mt-1.5 px-1 text-xs text-gray-500 flex flex-wrap items-center gap-x-3 gap-y-1">
+                                          {rule ? (
+                                            <>
+                                              <span>{zh ? '折後套餐價：' : 'Tier prices on these dates:'}</span>
+                                              {tiersNow.map((t) => (
+                                                <span key={t.id}>
+                                                  {t.paxRange.min}–{t.paxRange.max}{zh ? '人' : ' pax'}{' '}
+                                                  <span className="line-through opacity-60">${t.price.toLocaleString()}</span>{' '}
+                                                  <span className="font-semibold text-pink">${discountedCateringTierPrice(t.id, t.price, r.exact ? { ...rule, tierPrices: Object.fromEntries(Object.entries(r.tierPrices).flatMap(([k, v]) => (num(v) !== null ? [[k, num(v) as number]] : []))) } : rule).toLocaleString()}</span>
+                                                </span>
+                                              ))}
+                                              <label className="inline-flex items-center gap-1 cursor-pointer ml-auto">
+                                                <input type="checkbox" checked={r.exact} onChange={(e) => setRow(i, { exact: e.target.checked })} />
+                                                {zh ? '逐個套餐填供應商嘅折後價' : 'Type the supplier\'s exact tier prices'}
+                                              </label>
+                                            </>
+                                          ) : (
+                                            <span>{zh ? '填好折扣先會顯示折後價。' : 'Enter the discount to see the tier prices.'}</span>
+                                          )}
+                                        </div>
+                                        {rule && r.exact && (
+                                          <div className="grid grid-cols-2 md:grid-cols-5 gap-2 mt-2 px-1">
+                                            {tiersNow.map((t) => priceField(
+                                              zh ? `${t.paxRange.min}–${t.paxRange.max} 人 折後價` : `${t.paxRange.min}–${t.paxRange.max} pax discounted`,
+                                              r.tierPrices[t.id] || '', Math.round(t.price * rule.pct / 100),
+                                              (v) => setRow(i, { tierPrices: { ...r.tierPrices, [t.id]: v } }),
+                                            )).map((el, k) => <div key={k}>{el}</div>)}
+                                            <p className="text-[11px] text-gray-400 col-span-full">{zh ? '灰色數字係按百分比四捨五入計；供應商價目表唔同嘅話就喺度填返佢嘅數。' : 'Grey = the rounded percentage; type the supplier\'s figure where their table differs.'}</p>
+                                          </div>
+                                        )}
+                                      </div>
+                                    );
+                                  })}
+                                </div>
+                                <button
+                                  type="button"
+                                  onClick={() => patch(a.id, { dateDiscounts: [...d.dateDiscounts, { start: '', end: '', pct: '', note: '', tierPrices: {}, exact: false }] })}
+                                  className="mt-2 text-sm text-pink hover:underline inline-flex items-center gap-1"
+                                >
+                                  <Plus className="w-4 h-4" />{zh ? '新增折扣日期段' : 'Add a discount date range'}
+                                </button>
+                              </>
+                            );
+                          })()}
                         </div>
 
                         <div>

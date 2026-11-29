@@ -4,7 +4,7 @@ import { adminDb } from '@/lib/firebaseAdmin';
 import { requireAdmin } from '@/lib/adminAuth';
 import { PRICE_EDITABLE_ADDON_IDS, isCustomAddOnId, sanitizeAddOnConfig, type AddOnConfig } from '@/lib/addOnConfig';
 import { invalidateAddOnConfigCache } from '@/lib/addOnConfigServer';
-import { addOnSelectionTotal, addOnUnitPrice } from '@/lib/pricing';
+import { stampSoldTotal, addOnUnitPrice } from '@/lib/pricing';
 import { loadAllVenuesServer } from '@/lib/venueRegistryServer';
 import type { AddOnOptions } from '@/types';
 
@@ -18,6 +18,7 @@ type Entry = { id: string; quantity: number; options?: AddOnOptions };
 const cateringPricing = (c: AddOnConfig) => JSON.stringify([
   c.catering?.dishes?.map((d) => [d.code, d.category, d.price ?? null]) ?? null,
   c.catering?.tierPrices ?? null, c.catering?.extraDishFee ?? null, c.catering?.doorstepFee ?? null,
+  c.catering?.dateDiscounts ?? null,
 ]);
 const shishaPricing = (c: AddOnConfig) => JSON.stringify(c.shisha?.shishaPrices ?? null);
 
@@ -74,13 +75,14 @@ export async function POST(req: NextRequest) {
     let batch = adminDb.batch();
     let pending = 0;
     for (const doc of snap.docs) {
-      const data = doc.data() as { addOns?: Entry[]; venueId?: string; packageSlug?: string };
+      const data = doc.data() as { addOns?: Entry[]; venueId?: string; packageSlug?: string; date?: string };
       if (!Array.isArray(data.addOns) || !data.venueId) continue;
       let touched = false;
       const addOns = data.addOns.map((a) => {
         if (totalIds.has(a.id) && typeof a.options?.soldTotal !== 'number') {
           touched = true;
-          return { ...a, options: { ...(a.options || {}), soldTotal: addOnSelectionTotal(a, before) } };
+          // 到會: the OLD price for the booking's own date (按送貨日期折扣).
+          return { ...a, options: stampSoldTotal(a, before, data.date) };
         }
         // Package add-ons are priced by the package, not the catalog.
         if (data.packageSlug || !changedIds.has(a.id) || typeof a.options?.unitPrice === 'number') return a;

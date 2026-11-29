@@ -181,7 +181,7 @@ export default function AdminBookingDetailPage() {
    *  at while the selection is unchanged, drops it once staff change it
    *  (then it is priced at today's prices). */
   const soldEntry = <T extends { id: string; quantity: number; options?: AddOnOptions }>(entry: T): T =>
-    keepSoldTotals([entry], booking?.addOns)[0];
+    keepSoldTotals([entry], booking?.addOns, date || booking?.date)[0];
   /** A plain add-on entry, with its partial head count when one is set
    *  and the unit price it was sold at (so the preview shows what the
    *  save will keep; a venue change re-prices). */
@@ -494,6 +494,7 @@ export default function AdminBookingDetailPage() {
         resolvePeakRule(editPeakCfg, venueId)?.surchargePerHead || 0,
         bookingForFormula?.peakSurchargeOverride,
         fixedRentOf(bookingForFormula),
+        date || booking?.date,
       );
       // Display the effective (post-promo) subtotal — see hydrate
       // comment above. Storage stays pre-promo. Promo recomputes for
@@ -1619,8 +1620,8 @@ export default function AdminBookingDetailPage() {
                           {cateringSelection && (
                             <p className="text-[11px] text-pink mt-1">
                               {locale === 'zh'
-                                ? `已揀 ${(cateringSelection.dishCodes || []).length} 盤 · ${cateringSelection.tierId} · HK$${calcCateringTotal(cateringSelection).toLocaleString()}`
-                                : `${(cateringSelection.dishCodes || []).length} portions · ${cateringSelection.tierId} · HK$${calcCateringTotal(cateringSelection).toLocaleString()}`}
+                                ? `已揀 ${(cateringSelection.dishCodes || []).length} 盤 · ${cateringSelection.tierId} · HK$${calcCateringTotal(cateringSelection, undefined, date || booking.date).toLocaleString()}`
+                                : `${(cateringSelection.dishCodes || []).length} portions · ${cateringSelection.tierId} · HK$${calcCateringTotal(cateringSelection, undefined, date || booking.date).toLocaleString()}`}
                             </p>
                           )}
                         </button>
@@ -2074,6 +2075,7 @@ export default function AdminBookingDetailPage() {
                         resolvePeakRule(bookingPeakCfg, booking.venueId)?.surchargePerHead || 0,
                         booking.peakSurchargeOverride,
                         fixedRentOf(booking),
+                        booking.date,
                       );
                       suggestedSubtotalGross = live.subtotal;
                       // Effective subtotal = formula − promo − 折扣優惠.
@@ -2356,6 +2358,8 @@ export default function AdminBookingDetailPage() {
                     booking.childCount ?? 0,
                     resolvePeakRule(bookingPeakCfg, booking.venueId)?.surchargePerHead || 0,
                     booking.peakSurchargeOverride,
+                    undefined,
+                    booking.date,
                   ).breakdown.slice(1) // drop venue rental — already in 小計 below
                 : [];
               return (
@@ -3923,8 +3927,8 @@ function PackageAddOnsEditor({ booking, locale }: { booking: BookingRecord; loca
 
   const setupPrice = earlySetupPricePerHour(findVenueNow(booking.venueId), booking.venueId);
   const setupDiff = setupPrice * (setupHours - storedSetup);
-  const cateringDiff = (catering ? calcCateringTotal(catering) : 0)
-    - (storedCatering ? calcCateringTotal(storedCatering) : 0);
+  const cateringDiff = (catering ? calcCateringTotal(catering, undefined, booking.date) : 0)
+    - (storedCatering ? calcCateringTotal(storedCatering, undefined, booking.date) : 0);
   const totalDiff = setupDiff + cateringDiff;
   const dirty = setupHours !== storedSetup
     || JSON.stringify(catering ?? null) !== JSON.stringify((storedCatering as CateringSelection) ?? null);
@@ -4000,8 +4004,8 @@ function PackageAddOnsEditor({ booking, locale }: { booking: BookingRecord; loca
           <p className="text-[11px] text-ink-soft">
             {catering
               ? (locale === 'zh'
-                  ? `已揀 ${(catering.dishCodes || []).length} 盤 · HK$${calcCateringTotal(catering).toLocaleString()}`
-                  : `${(catering.dishCodes || []).length} portions · HK$${calcCateringTotal(catering).toLocaleString()}`)
+                  ? `已揀 ${(catering.dishCodes || []).length} 盤 · HK$${calcCateringTotal(catering, undefined, booking.date).toLocaleString()}`
+                  : `${(catering.dishCodes || []).length} portions · HK$${calcCateringTotal(catering, undefined, booking.date).toLocaleString()}`)
               : (locale === 'zh' ? '未有' : 'None')}
           </p>
         </div>

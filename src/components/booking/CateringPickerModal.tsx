@@ -22,8 +22,10 @@ import {
   CATERING_MIN_LEAD_DAYS,
   type CateringTag,
 } from '@/lib/cateringMenu';
-// Dish list, tier prices and fees as set in 附加服務管理.
-import { cateringItemsAll, cateringTiers, findCateringItem, cateringExtraDishFee, cateringDoorstepFee } from '@/lib/cateringCatalog';
+// Dish list, tier prices and fees as set in 附加服務管理; tier prices come
+// through cateringTiersOn so the 按送貨日期折扣 for the booking date shows.
+import { cateringItemsAll, cateringTiers, cateringTiersOn, cateringDiscountOn, findCateringItem, cateringExtraDishFee, cateringDoorstepFee } from '@/lib/cateringCatalog';
+import { formatCateringDiscount } from '@/lib/cateringDiscount';
 import { calcCateringTotal } from '@/lib/pricing';
 
 export interface CateringSelection {
@@ -93,7 +95,11 @@ export default function CateringPickerModal({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
 
-  const tier = cateringTiers().find((t) => t.id === tierId)!;
+  // 按送貨日期折扣: the tier prices for THIS booking's date, and the row
+  // that discounts them (null = full price, nothing to show).
+  const discount = cateringDiscountOn(bookingDate);
+  const tiersOnDate = cateringTiersOn(bookingDate);
+  const tier = tiersOnDate.find((t) => t.id === tierId)!;
   // dishCodes carries one entry PER PORTION (盤) — the same code may
   // repeat (e.g. 20× '102'). Counts below are per-entry so pricing and
   // the tier progress reflect portions, not distinct dishes.
@@ -104,7 +110,7 @@ export default function CateringPickerModal({
 
   const total = useMemo(() => calcCateringTotal({
     tierId, dishCodes, deliveryZoneId, doorstepDelivery, noCutlery, extraCutlerySets, extraFoodTongs,
-  }), [tierId, dishCodes, deliveryZoneId, doorstepDelivery, noCutlery, extraCutlerySets, extraFoodTongs]);
+  }, undefined, bookingDate), [tierId, dishCodes, deliveryZoneId, doorstepDelivery, noCutlery, extraCutlerySets, extraFoodTongs, bookingDate]);
 
   // Lead-time check (≥2 days from today).
   const leadDaysOK = (() => {
@@ -203,13 +209,32 @@ export default function CateringPickerModal({
               </div>
             )}
 
+            {/* 按送貨日期折扣 — the booking date falls in a discount range. */}
+            {discount && (
+              <div className="rounded-xl bg-pink/10 border border-pink/30 px-4 py-3 text-xs text-pink flex items-start gap-2">
+                <Sparkles size={14} className="shrink-0 mt-0.5" />
+                <div>
+                  <p className="font-bold">
+                    {locale === 'zh'
+                      ? `你所選嘅日子美食到會有指定折扣（${formatCateringDiscount(discount.pct, 'zh')}）`
+                      : `Catering on your selected date has a special discount (${formatCateringDiscount(discount.pct, 'en')})`}
+                  </p>
+                  <p className="mt-0.5 opacity-80">
+                    {locale === 'zh'
+                      ? '折扣只計人數套餐價，額外每盤及追加款式按原價。'
+                      : 'Applies to the group-size tier price only; extra dishes and add-on dishes are full price.'}
+                  </p>
+                </div>
+              </div>
+            )}
+
             {/* Tier picker */}
             <div>
               <h3 className="text-sm font-bold mb-2 text-ink">
                 {locale === 'zh' ? '人數套餐' : 'Group-size tier'}
               </h3>
               <div className="grid grid-cols-2 md:grid-cols-5 gap-2">
-                {cateringTiers().map((t) => {
+                {tiersOnDate.map((t) => {
                   const active = tierId === t.id;
                   return (
                     <button
@@ -222,7 +247,15 @@ export default function CateringPickerModal({
                     >
                       <p className="text-xs text-ink-soft">{locale === 'zh' ? `${t.paxRange.min}-${t.paxRange.max} 人` : `${t.paxRange.min}-${t.paxRange.max} pax`}</p>
                       <p className="font-bold text-ink text-sm">{locale === 'zh' ? `任選 ${t.pickCount} 盤` : `${t.pickCount} dishes`}</p>
-                      <p className="text-xs font-bold font-display text-gradient-pink mt-1">HK${t.price.toLocaleString()}</p>
+                      {t.price !== t.basePrice ? (
+                        // Discounted for the date: the staff-set price struck through, the day's price beside it.
+                        <p className="mt-1 flex items-baseline gap-1.5 flex-wrap">
+                          <span className="text-[11px] text-ink-soft line-through">HK${t.basePrice.toLocaleString()}</span>
+                          <span className="text-xs font-bold font-display text-gradient-pink">HK${t.price.toLocaleString()}</span>
+                        </p>
+                      ) : (
+                        <p className="text-xs font-bold font-display text-gradient-pink mt-1">HK${t.price.toLocaleString()}</p>
+                      )}
                     </button>
                   );
                 })}
@@ -415,7 +448,14 @@ export default function CateringPickerModal({
                   </span>
                 )}
               </div>
-              <p className="text-2xl font-bold font-display text-gradient-pink">HK${total.toLocaleString()}</p>
+              <div className="text-right">
+                <p className="text-2xl font-bold font-display text-gradient-pink">HK${total.toLocaleString()}</p>
+                {discount && (
+                  <p className="text-[10px] text-pink -mt-0.5">
+                    {locale === 'zh' ? `已計人數套餐 ${formatCateringDiscount(discount.pct, 'zh')}` : `Tier at ${formatCateringDiscount(discount.pct, 'en')} applied`}
+                  </p>
+                )}
+              </div>
             </div>
             <div className="flex gap-2">
               {onRemove && (
