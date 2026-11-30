@@ -14,6 +14,7 @@ import {
   calculatePricing, calculateDeposit, venueDrinksIncluded, subtractHours,
   earlySetupPricePerHour, calcCateringTotal,
   fixedRentOf, stampAddOnPrices,
+  peakSurchargeOverrideOf,
 } from '@/lib/pricing';
 import { loadAddOnConfigServer } from '@/lib/addOnConfigServer';
 import { loadBookingRulesServer } from '@/lib/bookingRulesServer';
@@ -362,7 +363,7 @@ export async function POST(
   const peakRule = resolvePeakRule(await getPeakDayAdmin(booking.date), booking.venueId);
   const computed = calculatePricing(
     venue, booking.isWeekend, hours, newGuestCount, reqAddOns, childCount,
-    peakRule?.surchargePerHead || 0, booking.peakSurchargeOverride,
+    peakRule?.surchargePerHead || 0, peakSurchargeOverrideOf(booking),
     fixedRentOf(booking), // 商業租場 keeps its agreed rent
     booking.date,
   );

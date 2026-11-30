@@ -22,6 +22,7 @@ import { loadAllVenuesServer, venuesSharingSpaceServer } from './venueRegistrySe
 import { getVenueById, venues as staticVenues } from './venues';
 import {
   calculatePricing, calculateDeposit, fixedRentOf, venueDrinksIncluded, stampAddOnPrices, subtractHours, formatAddOnsForStaff,
+  peakSurchargeOverrideOf,
 } from './pricing';
 import { adminDiscountAmount, computeBalanceDue } from './bookingMoney';
 import { resolvePeakRule } from './peakDayRules';
@@ -240,7 +241,7 @@ export async function updateBookingServer(
       const peakRule = resolvePeakRule(peakCfg, targetVenueId);
       if (peakRule?.forceWeekendRate && !isWeekend) isWeekend = true;
       patch.isWeekend = isWeekend;
-      const computed = calculatePricing(venueForPricing, isWeekend, hours, guests, addOns, children, peakRule?.surchargePerHead || 0, booking.peakSurchargeOverride, fixedRentOf(booking), next.date);
+      const computed = calculatePricing(venueForPricing, isWeekend, hours, guests, addOns, children, peakRule?.surchargePerHead || 0, peakSurchargeOverrideOf(booking), fixedRentOf(booking), next.date);
 
       // Promo rescaled against the new bill (per_pax / percent / free_drinks).
       let promoDiscount = booking.promoDiscount || 0;

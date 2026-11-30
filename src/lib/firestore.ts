@@ -19,7 +19,7 @@ import { adminApiFetch } from './adminApiFetch';
 import { BookingRecord, BlockedSlot, BusinessDocument, DocumentType, DocumentRevision, CalendarEvent, AddOnOptions, PromoCode } from '@/types';
 import { venuesSharingSpace, getVenueById } from './venues';
 import { loadAllVenues, conflictIdsFor } from './venueRegistry';
-import { calculatePricing, calculateDeposit, fixedRentOf, venueDrinksIncluded, stampAddOnPrices,
+import { calculatePricing, peakSurchargeOverrideOf, calculateDeposit, fixedRentOf, venueDrinksIncluded, stampAddOnPrices,
 } from './pricing';
 import { getPeakDay } from './peakDays';
 import { adminDiscountAmount, computeBalanceDue } from '@/lib/bookingMoney';
@@ -553,7 +553,7 @@ export async function updateBookingDateTime(
         addOns,
         children,
         peakRule?.surchargePerHead || 0,
-        booking.peakSurchargeOverride,
+        peakSurchargeOverrideOf(booking),
         // 商業租場: the agreed rent stays; only add-ons follow the formula.
         // (Changing it = editing 消費小計, which folds into baseCharge.)
         fixedRentOf(booking),

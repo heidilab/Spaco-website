@@ -381,8 +381,15 @@ export interface BookingRecord {
    *  (Heidi 2026-09). Set from the 支出管理 page; wins over the rule. */
   commissionOverride?: number;
   /** CS-adjusted TOTAL 特別日子附加費 (admin link/direct flow). null or
-   *  absent = follow the peak_days rule on recomputes. */
+   *  absent = follow the peak_days rule on recomputes. Legacy: new
+   *  bookings carry peakSurchargePerHeadOverride instead. */
   peakSurchargeOverride?: number | null;
+  /** CS-adjusted PER-HEAD 特別日子附加費 (Heidi 2026-11-30: 後台新增預訂／
+   *  預訂連結 shows the rule's $/位 and lets CS type another rate, 0 =
+   *  waived). Wins over peakSurchargeOverride; the total is re-derived
+   *  from the headcount by calculatePricing (lib/pricing
+   *  peakSurchargeOverrideOf), so a later pax change keeps the rate. */
+  peakSurchargePerHeadOverride?: number | null;
   /** Internal Airbnb-platform booking (Heidi 2026-09-28): flat admin
    *  totals, NO security deposit; 按金結算 becomes extra-charge chasing
    *  (deductions overflow straight into balanceDue). */
@@ -646,9 +653,12 @@ export interface BookingDraft {
   notes?: string;
 
   // Optional staff-preset extras — carried through to the booking on claim.
-  /** CS-adjusted TOTAL 特別日子附加費. Copied onto the booking on claim
-   *  so later recomputes keep the negotiated amount. */
+  /** CS-adjusted TOTAL 特別日子附加費 (legacy). Copied onto the booking on
+   *  claim so later recomputes keep the negotiated amount. */
   peakSurchargeOverride?: number | null;
+  /** CS-adjusted PER-HEAD 特別日子附加費 — see BookingRecord. Copied onto
+   *  the booking on claim. */
+  peakSurchargePerHeadOverride?: number | null;
   /** Promo code already validated by staff. The claim flow copies it
    *  straight onto the booking so the customer doesn't have to re-enter. */
   promoCode?: string;

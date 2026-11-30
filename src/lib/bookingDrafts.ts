@@ -139,6 +139,7 @@ export async function claimBookingDraft(
       hasBYOFood: draft.hasBYOFood,
       pricing: draft.pricing,
       ...(typeof draft.peakSurchargeOverride === 'number' ? { peakSurchargeOverride: draft.peakSurchargeOverride } : {}),
+      ...(typeof draft.peakSurchargePerHeadOverride === 'number' ? { peakSurchargePerHeadOverride: draft.peakSurchargePerHeadOverride } : {}),
       status: 'awaiting_payment',
       paymentMethod: null,
       receiptUrl: null,

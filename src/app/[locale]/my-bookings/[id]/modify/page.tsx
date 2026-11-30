@@ -30,6 +30,7 @@ import {
   allAddOns, findAddOn, calculatePricing,
   earlySetupPricePerHour, calcCateringTotal,
   fixedRentOf, addOnAvailableAt,
+  peakSurchargeOverrideOf,
 } from '@/lib/pricing';
 import { useAddOnConfig } from '@/lib/addOnConfigClient';
 import CateringPickerModal, { type CateringSelection } from '@/components/booking/CateringPickerModal';
@@ -219,7 +220,7 @@ export default function ModifyBookingPage() {
       cart,
       childCount,
       resolvePeakRule(peakCfg, booking.venueId)?.surchargePerHead || 0,
-      booking.peakSurchargeOverride,
+      peakSurchargeOverrideOf(booking),
       fixedRentOf(booking),
       booking.date,
     );

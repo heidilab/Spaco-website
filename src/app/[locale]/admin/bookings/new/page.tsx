@@ -13,6 +13,7 @@ import { resolvePeakRule } from '@/lib/peakDayRules';
 import {
   allAddOns,
   calculatePricing,
+  adultEquivalent,
   calculateDeposit,
   calculateSecurityDeposit,
   SHISHA_MAX_PIPES,
@@ -326,13 +327,16 @@ export default function AdminNewBookingPage() {
   }, [selectedPackage, venueId, hours]);
 
   const peakRule = venue ? resolvePeakRule(peakCfg, venue.id) : null;
-  // CS may adjust the surcharge TOTAL before sending the link (e.g. a
-  // WhatsApp-negotiated discount). '' = follow the rule (default).
-  const [peakOverrideStr, setPeakOverrideStr] = useState('');
-  useEffect(() => { setPeakOverrideStr(''); }, [date, venueId]);
-  const peakOverride = peakOverrideStr.trim() !== '' && Number.isFinite(Number(peakOverrideStr))
-    ? Math.max(0, Number(peakOverrideStr))
+  // CS may adjust the surcharge PER HEAD before sending the link / saving
+  // (Heidi 2026-11-30: the rule says $50/位 but WhatsApp agreed $20, or 0
+  // = waived). '' = follow the rule (default). Stored per head so a later
+  // headcount change re-derives the total at the agreed rate.
+  const [peakPerHeadStr, setPeakPerHeadStr] = useState('');
+  useEffect(() => { setPeakPerHeadStr(''); }, [date, venueId]);
+  const peakPerHead = peakPerHeadStr.trim() !== '' && Number.isFinite(Number(peakPerHeadStr))
+    ? Math.max(0, Number(peakPerHeadStr))
     : null;
+  const peakOverride = peakPerHead !== null ? { perHead: peakPerHead } : null;
   // 特別日子剔咗「假日價」→ 平日照計週末 tier。
   const isWeekend = calendarWeekend || peakRule?.forceWeekendRate === true;
   const pricing = venue
@@ -560,7 +564,7 @@ export default function AdminNewBookingPage() {
           isWeekend,
           addOns: isAirbnb ? [] : (packageSlug ? selectedAddOnList : stampAddOnPrices(selectedAddOnList, venue, null, date)),
           hasBYOFood,
-          ...(peakOverride !== null && !isAirbnb ? { peakSurchargeOverride: peakOverride } : {}),
+          ...(peakPerHead !== null && !isAirbnb ? { peakSurchargePerHeadOverride: peakPerHead } : {}),
           pricing: isAirbnb
             ? {
                 baseCharge: airbnbRentNum,
@@ -633,7 +637,7 @@ export default function AdminNewBookingPage() {
         // Sold at today's prices — kept if prices change before the claim.
         addOns: packageSlug ? selectedAddOnList : stampAddOnPrices(selectedAddOnList, venue, null, date),
         hasBYOFood,
-        ...(peakOverride !== null ? { peakSurchargeOverride: peakOverride } : {}),
+        ...(peakPerHead !== null ? { peakSurchargePerHeadOverride: peakPerHead } : {}),
         pricing: {
           // Packages: flat package portion, NOT the per-head artifact.
           // Commercial hire: the rent staff typed.
@@ -1142,30 +1146,49 @@ export default function AdminNewBookingPage() {
                       : ` | min ${peakRule.minHeadcount || '-'} guests / ${peakRule.minHours || '-'} hrs`)
                     : ''}
                 </div>
-                {(peakRule.surchargePerHead || 0) > 0 && (
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <label className="font-semibold">
-                      {locale === 'zh' ? '附加費金額 $' : 'Surcharge $'}
-                    </label>
-                    <input
-                      type="number" min={0}
-                      value={peakOverrideStr}
-                      onChange={(e) => setPeakOverrideStr(e.target.value)}
-                      placeholder={String(Math.round((peakRule.surchargePerHead || 0) * (adultCount + 0.5 * childCount)))}
-                      className="w-28 px-2 py-1 rounded-lg border border-rose-300 bg-white text-right text-sm"
-                    />
-                    {peakOverride !== null ? (
-                      <>
-                        <span className="text-rose-600 font-bold">{locale === 'zh' ? '（已手動調整）' : '(adjusted)'}</span>
-                        <button type="button" onClick={() => setPeakOverrideStr('')} className="underline">
-                          {locale === 'zh' ? '重設為預設' : 'Reset to default'}
-                        </button>
-                      </>
-                    ) : (
-                      <span className="text-rose-400">{locale === 'zh' ? '留空 = 跟規則自動計' : 'blank = rule amount'}</span>
-                    )}
-                  </div>
-                )}
+                {(peakRule.surchargePerHead || 0) > 0 && (() => {
+                  // Per-head rate CS is charging (rule default unless typed) and
+                  // the total it yields for this headcount (adult full / child half).
+                  const ratePerHead = peakPerHead ?? (peakRule.surchargePerHead || 0);
+                  const equiv = adultEquivalent(adultCount, childCount);
+                  const total = Math.round(ratePerHead * equiv);
+                  const headsZh = childCount > 0 ? `${adultCount} 成人 + ${childCount} 小童（半價）` : `${adultCount} 位`;
+                  const headsEn = childCount > 0 ? `${adultCount} adults + ${childCount} kids (half)` : `${adultCount} pax`;
+                  return (
+                    <div className="space-y-1">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <label className="font-semibold">
+                          {locale === 'zh' ? '每位附加費 $' : 'Surcharge per head $'}
+                        </label>
+                        <input
+                          type="number" min={0}
+                          value={peakPerHeadStr}
+                          onChange={(e) => setPeakPerHeadStr(e.target.value)}
+                          placeholder={String(peakRule.surchargePerHead || 0)}
+                          className="w-24 px-2 py-1 rounded-lg border border-rose-300 bg-white text-right text-sm"
+                        />
+                        <span>
+                          {locale === 'zh' ? `× ${headsZh} = ` : `× ${headsEn} = `}
+                          <b>${total.toLocaleString()}</b>
+                        </span>
+                        {peakPerHead !== null ? (
+                          <>
+                            <span className="text-rose-600 font-bold">
+                              {locale === 'zh'
+                                ? (peakPerHead === 0 ? `（已豁免，預設每位 $${peakRule.surchargePerHead}）` : `（已手動調整，預設每位 $${peakRule.surchargePerHead}）`)
+                                : (peakPerHead === 0 ? `(waived; default $${peakRule.surchargePerHead}/head)` : `(adjusted; default $${peakRule.surchargePerHead}/head)`)}
+                            </span>
+                            <button type="button" onClick={() => setPeakPerHeadStr('')} className="underline">
+                              {locale === 'zh' ? '重設為預設' : 'Reset to default'}
+                            </button>
+                          </>
+                        ) : (
+                          <span className="text-rose-400">{locale === 'zh' ? '留空 = 跟規則每位自動計；填 0 = 豁免' : 'blank = rule rate; 0 = waived'}</span>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })()}
               </div>
             )}
             {/* Surface WHY this date is on weekend rate — esp. for the

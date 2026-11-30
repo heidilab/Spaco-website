@@ -34,7 +34,7 @@ export async function GET(
   const result: Record<string, unknown> = { id: snap.id, claimedBy: null };
   for (const key of ['venueId', 'branchSlug', 'date', 'endDate', 'startTime', 'endTime', 'hours',
     'guestCount', 'adultCount', 'childCount', 'isWeekend', 'addOns', 'hasBYOFood', 'pricing',
-    'peakSurchargeOverride', 'promoCode', 'promoCodeId', 'promoDiscount', 'promoFreeDrinksCost',
+    'peakSurchargeOverride', 'peakSurchargePerHeadOverride', 'promoCode', 'promoCodeId', 'promoDiscount', 'promoFreeDrinksCost',
     'packageSlug', 'isCommercial', 'adminDiscount', 'status']) {
     if (data[key] !== undefined) result[key] = data[key];
   }

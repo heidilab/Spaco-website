@@ -7,7 +7,7 @@ import { FieldValue } from 'firebase-admin/firestore';
 import { adminVerifyIdToken } from '@/lib/adminAuth';
 import { getVenueById } from '@/lib/venues';
 import { getVenueByIdServer, venuesSharingSpaceServer } from '@/lib/venueRegistryServer';
-import { calculatePricing, calculateDeposit, adultEquivalent, venueDrinksIncluded, subtractHours, stampAddOnPrices,
+import { calculatePricing, peakSurchargeOverrideOf, calculateDeposit, adultEquivalent, venueDrinksIncluded, subtractHours, stampAddOnPrices,
 } from '@/lib/pricing';
 import { loadAddOnConfigServer } from '@/lib/addOnConfigServer';
 import { loadBookingRulesServer } from '@/lib/bookingRulesServer';
@@ -197,12 +197,14 @@ export async function POST(req: NextRequest) {
   // client body). Blocking a customer paying a CS link with
   // PEAK_MIN_GUESTS was a bug (Heidi 2026-09-15).
   const isAdminLink = !!draftId;
-  let draftSurchargeOverride: number | null = null;
+  let draftSurchargeOverride: number | null = null;   // legacy TOTAL
+  let draftPerHeadOverride: number | null = null;     // per-head rate (2026-11-30+)
   if (isAdminLink) {
     try {
       const dSnap = await adminDb.collection('booking_drafts').doc(String(draftId)).get();
-      const dv = dSnap.data()?.peakSurchargeOverride;
-      if (typeof dv === 'number') draftSurchargeOverride = Math.max(0, dv);
+      const dd = dSnap.data() || {};
+      if (typeof dd.peakSurchargePerHeadOverride === 'number') draftPerHeadOverride = Math.max(0, dd.peakSurchargePerHeadOverride);
+      else if (typeof dd.peakSurchargeOverride === 'number') draftSurchargeOverride = Math.max(0, dd.peakSurchargeOverride);
     } catch { /* draft unreadable — fall back to rule surcharge */ }
   }
 
@@ -218,7 +220,8 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ error: 'PEAK_MIN_HOURS', min: effectiveMinHours(venue.minHours[tierKey], peakRule) }, { status: 400 });
       }
     }
-    const computed = calculatePricing(venue, isWeekend, hours, guestCount, addOns, childCount, peakRule?.surchargePerHead || 0, draftSurchargeOverride, undefined, String(date));
+    const computed = calculatePricing(venue, isWeekend, hours, guestCount, addOns, childCount, peakRule?.surchargePerHead || 0,
+      peakSurchargeOverrideOf({ peakSurchargeOverride: draftSurchargeOverride, peakSurchargePerHeadOverride: draftPerHeadOverride }), undefined, String(date));
     sanitizedPricing = {
       baseCharge: computed.baseCharge,
       addOnTotal: computed.addOnTotal,
@@ -481,6 +484,7 @@ export async function POST(req: NextRequest) {
         ...(earlySetupHours > 0 ? { earlySetupHours } : {}),
         pricing: sanitizedPricing,      // server-recomputed
         ...(draftSurchargeOverride !== null ? { peakSurchargeOverride: draftSurchargeOverride } : {}),
+        ...(draftPerHeadOverride !== null ? { peakSurchargePerHeadOverride: draftPerHeadOverride } : {}),
         status: 'awaiting_payment',     // forced — never client 'confirmed'
         paymentMethod: rest.paymentMethod ?? null,
         receiptUrl: null,

@@ -19,7 +19,7 @@ import { findVenueNow, useVenueRegistryReady } from '@/lib/useRegistryVenue';
 import { getPeakDay } from '@/lib/peakDays';
 import { resolvePeakRule } from '@/lib/peakDayRules';
 import { hotpotSoupSummary, isHotpotPackage } from '@/lib/hotpot';
-import { findAddOn, getShishaFlavorLabel, calculatePricing, venueDrinksIncluded, isWithin2Days, shishaPrices,
+import { findAddOn, getShishaFlavorLabel, calculatePricing, peakSurchargeOverrideOf, venueDrinksIncluded, isWithin2Days, shishaPrices,
 } from '@/lib/pricing';
 import { BookingRecord, RefundDetails } from '@/types';
 import { adminDiscountAmount } from '@/lib/bookingMoney';
@@ -321,7 +321,7 @@ export default function ConfirmBookingPage() {
     const peakRule = resolvePeakRule(await getPeakDay(booking.date), booking.venueId);
     const newPricing = calculatePricing(
       venue, booking.isWeekend, booking.hours, booking.guestCount, newAddOns, booking.childCount,
-      peakRule?.surchargePerHead || 0, booking.peakSurchargeOverride, undefined, booking.date,
+      peakRule?.surchargePerHead || 0, peakSurchargeOverrideOf(booking), undefined, booking.date,
     );
     if (isDraft) {
       const draft = loadBookingCheckoutDraft();
@@ -455,7 +455,7 @@ export default function ConfirmBookingPage() {
             booking.guestCount,
             newAddOns,
             booking.childCount,
-            peakRule?.surchargePerHead || 0, booking.peakSurchargeOverride, undefined, booking.date,
+            peakRule?.surchargePerHead || 0, peakSurchargeOverrideOf(booking), undefined, booking.date,
           );
           if (isDraft) {
             // Draft mode — patch the sessionStorage draft and local state

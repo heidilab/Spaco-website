@@ -71,7 +71,7 @@ export async function POST(req: NextRequest) {
   const {
     venueId, branchSlug, date, startTime, endTime, endDate,
     hours, guestCount, adultCount, childCount, isWeekend,
-    addOns, hasBYOFood, pricing, peakSurchargeOverride, isAirbnb, isCommercial, packageSlug, allowOverlap,
+    addOns, hasBYOFood, pricing, peakSurchargeOverride, peakSurchargePerHeadOverride, isAirbnb, isCommercial, packageSlug, allowOverlap,
     customerName, whatsappPhone, customerEmail, notes,
     marketingChannel, marketingChannelLabel,
     payments, adminDiscount: rawAdminDiscount,
@@ -211,6 +211,7 @@ export async function POST(req: NextRequest) {
         userId: null,                    // offline customer — no account
         createdVia: 'admin-direct',
       ...(typeof peakSurchargeOverride === 'number' ? { peakSurchargeOverride: Math.max(0, peakSurchargeOverride) } : {}),
+      ...(typeof peakSurchargePerHeadOverride === 'number' ? { peakSurchargePerHeadOverride: Math.max(0, peakSurchargePerHeadOverride) } : {}),
       ...(isAirbnb === true ? { isAirbnb: true } : {}),
       ...(isCommercial === true ? { isCommercial: true } : {}),
         createdBy: gate.uid,

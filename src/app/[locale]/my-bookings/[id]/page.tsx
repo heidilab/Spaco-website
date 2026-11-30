@@ -15,6 +15,7 @@ import { findVenueNow, useVenueRegistryReady } from '@/lib/useRegistryVenue';
 import {
   findAddOn, getShishaFlavorLabel,
   calculatePricing, shishaPrices,
+  peakSurchargeOverrideOf,
 } from '@/lib/pricing';
 import { displayBillTotal, paidGateway, surchargePaid, adminDiscountAmount } from '@/lib/bookingMoney';
 import { generateWhatsAppLink } from '@/lib/email';
@@ -203,7 +204,7 @@ export default function MyBookingDetailPage() {
                     booking.addOns,
                     booking.childCount ?? 0,
                     resolvePeakRule(peakCfg, booking.venueId)?.surchargePerHead || 0,
-                    booking.peakSurchargeOverride,
+                    peakSurchargeOverrideOf(booking),
                     undefined,
                     booking.date,
                   ).breakdown.slice(1) // drop "場地費" — already accounted for in subtotal line below

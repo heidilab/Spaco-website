@@ -38,6 +38,7 @@ import {
 import {
   allAddOns, findAddOn,
   calculatePricing,
+  peakSurchargeOverrideOf,
   calcShishaPrice,
   calcCateringTotal,
   venueDrinksIncluded,
@@ -492,7 +493,7 @@ export default function AdminBookingDetailPage() {
         liveAddOns,
         childCount,
         resolvePeakRule(editPeakCfg, venueId)?.surchargePerHead || 0,
-        bookingForFormula?.peakSurchargeOverride,
+        peakSurchargeOverrideOf(bookingForFormula),
         fixedRentOf(bookingForFormula),
         date || booking?.date,
       );
@@ -2073,7 +2074,7 @@ export default function AdminBookingDetailPage() {
                         liveAddOns,
                         childCount,
                         resolvePeakRule(bookingPeakCfg, booking.venueId)?.surchargePerHead || 0,
-                        booking.peakSurchargeOverride,
+                        peakSurchargeOverrideOf(booking),
                         fixedRentOf(booking),
                         booking.date,
                       );
@@ -2357,7 +2358,7 @@ export default function AdminBookingDetailPage() {
                     booking.addOns,
                     booking.childCount ?? 0,
                     resolvePeakRule(bookingPeakCfg, booking.venueId)?.surchargePerHead || 0,
-                    booking.peakSurchargeOverride,
+                    peakSurchargeOverrideOf(booking),
                     undefined,
                     booking.date,
                   ).breakdown.slice(1) // drop venue rental — already in 小計 below

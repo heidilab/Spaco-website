@@ -866,6 +866,24 @@ export function adultEquivalent(adults: number, children: number): number {
   return adults + 0.5 * Math.max(0, children);
 }
 
+/** 特別日子附加費 override as stored on a booking / draft. `{ perHead }`
+ *  is the CS-agreed PER-HEAD rate (Heidi 2026-11-30); a bare number is
+ *  the legacy TOTAL override older bookings carry. */
+export type PeakSurchargeOverride = number | { perHead: number } | null | undefined;
+
+/** The override to hand calculatePricing for a booking or draft: the
+ *  per-head rate when one was set, else the legacy total, else null
+ *  (follow the rule). Accepts undefined so `peakSurchargeOverrideOf(b)`
+ *  is safe before the record loads. */
+export function peakSurchargeOverrideOf(
+  b: { peakSurchargePerHeadOverride?: number | null; peakSurchargeOverride?: number | null } | null | undefined,
+): PeakSurchargeOverride {
+  if (!b) return null;
+  if (typeof b.peakSurchargePerHeadOverride === 'number') return { perHead: Math.max(0, b.peakSurchargePerHeadOverride) };
+  if (typeof b.peakSurchargeOverride === 'number') return b.peakSurchargeOverride;
+  return null;
+}
+
 /** The typed rent of a 商業租場 booking, to pass as calculatePricing's
  *  `fixedRent`; undefined for every other booking (formula applies).
  *  Every re-pricing of an EXISTING booking must pass this, or an edit
@@ -890,10 +908,13 @@ export function calculatePricing(
    *  hour. Folded into baseCharge so finance rent categories, deposits
    *  and commission bases all see it without special-casing. */
   peakSurchargePerHead: number = 0,
-  /** CS-adjusted TOTAL surcharge for this booking (admin link flow —
-   *  e.g. a WhatsApp-negotiated discount). When a number, it replaces
-   *  the rule-derived amount outright; null/undefined follows the rule. */
-  peakSurchargeOverride?: number | null,
+  /** CS-adjusted surcharge (admin link/direct flow — e.g. a
+   *  WhatsApp-negotiated discount). `{ perHead }` = the agreed PER-HEAD
+   *  rate (Heidi 2026-11-30; the total is re-derived from the headcount,
+   *  adult full / child half); a bare number = legacy TOTAL override,
+   *  replaced outright. null/undefined follows the rule. Build it with
+   *  peakSurchargeOverrideOf(booking). */
+  peakSurchargeOverride?: PeakSurchargeOverride,
   /** 商業租場使用: the rent staff typed (see fixedRentOf). When a number it
    *  IS the venue charge — no per-head formula and no peak surcharge;
    *  add-ons are priced as usual. */
@@ -907,7 +928,12 @@ export function calculatePricing(
   const adults = Math.max(0, guests - childCount);
   const equiv = adultEquivalent(adults, childCount);
   const hasFixedRent = typeof fixedRent === 'number';
+  const overridePerHead = peakSurchargeOverride && typeof peakSurchargeOverride === 'object' && typeof peakSurchargeOverride.perHead === 'number'
+    ? Math.max(0, peakSurchargeOverride.perHead)
+    : null;
   const peakSurcharge = hasFixedRent ? 0
+    : overridePerHead !== null
+      ? Math.round(overridePerHead * equiv)
     : typeof peakSurchargeOverride === 'number'
       ? Math.max(0, Math.round(peakSurchargeOverride))
       : peakSurchargePerHead > 0 ? Math.round(peakSurchargePerHead * equiv) : 0;
@@ -1202,11 +1228,15 @@ export function calculatePricing(
   // breakdown.slice(1) with the addOns array stay aligned (they already
   // tolerate trailing note rows like the waived BBQ fee).
   if (peakSurcharge > 0) {
-    const adjusted = typeof peakSurchargeOverride === 'number';
+    const adjusted = overridePerHead !== null || typeof peakSurchargeOverride === 'number';
     breakdown.push({
       label: {
-        zh: adjusted ? '🎉 特別日子附加費（已調整）' : `🎉 特別日子附加費 (${guestLabel} x $${peakSurchargePerHead})`,
-        en: adjusted ? 'Special-day surcharge (adjusted)' : `Special-day surcharge (${guestLabelEn} x $${peakSurchargePerHead})`,
+        zh: adjusted
+          ? (overridePerHead !== null ? `🎉 特別日子附加費（已調整：${guestLabel} x $${overridePerHead}）` : '🎉 特別日子附加費（已調整）')
+          : `🎉 特別日子附加費 (${guestLabel} x $${peakSurchargePerHead})`,
+        en: adjusted
+          ? (overridePerHead !== null ? `Special-day surcharge (adjusted: ${guestLabelEn} x $${overridePerHead})` : 'Special-day surcharge (adjusted)')
+          : `Special-day surcharge (${guestLabelEn} x $${peakSurchargePerHead})`,
       },
       amount: peakSurcharge,
     });
