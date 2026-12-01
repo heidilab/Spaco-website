@@ -20,6 +20,9 @@ describe('normalizeMemberEmail', () => {
     expect(normalizeMemberEmail('a@yahoo.com.h1')).toBeNull();
     expect(normalizeMemberEmail('a b@yahoo.com.hk')).toBeNull();
     expect(normalizeMemberEmail('a@-bad.com')).toBeNull();
+    // 2026-12-01 #TA99oi24: digits glued onto the TLD at sign-up; Firebase
+    // Auth accepted it, Resend rejected every confirmation email.
+    expect(normalizeMemberEmail('someone@example.comw1317280858')).toBeNull();
     expect(normalizeMemberEmail(42)).toBeNull();
     expect(normalizeMemberEmail(null)).toBeNull();
   });

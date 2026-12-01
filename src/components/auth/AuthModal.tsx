@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { useLocale } from 'next-intl';
 import { X, Mail, User as UserIcon } from 'lucide-react';
 import { signInWithGoogle, signInWithEmail, registerWithEmail } from '@/lib/auth';
+import { normalizeMemberEmail } from '@/lib/memberEmail';
 import { motion, AnimatePresence } from 'framer-motion';
 
 interface AuthModalProps {
@@ -32,6 +33,9 @@ export default function AuthModal({ isOpen, onClose }: AuthModalProps) {
     noAccount: locale === 'zh' ? '未有帳號？' : "Don't have an account?",
     hasAccount: locale === 'zh' ? '已有帳號？' : 'Already have an account?',
     submit: locale === 'zh' ? (mode === 'login' ? '登入' : '建立帳號') : (mode === 'login' ? 'Log In' : 'Create Account'),
+    badEmail: locale === 'zh'
+      ? '電郵格式唔正確，請檢查一下（例如 name@example.com），確認後面冇多咗字。'
+      : 'That email address does not look right (e.g. name@example.com) — please check for extra characters.',
   };
 
 
@@ -40,6 +44,10 @@ export default function AuthModal({ isOpen, onClose }: AuthModalProps) {
     setResetMsg('');
     if (!email.trim()) {
       setError(locale === 'zh' ? '請先喺上面填寫你嘅電郵地址，再撳「忘記密碼」。' : 'Enter your email above first, then tap "Forgot password".');
+      return;
+    }
+    if (!normalizeMemberEmail(email)) {
+      setError(t.badEmail);
       return;
     }
     try {
@@ -90,6 +98,15 @@ export default function AuthModal({ isOpen, onClose }: AuthModalProps) {
 
   const handleEmailSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    // Sign-up: block malformed addresses before Firebase Auth sees them.
+    // Firebase accepts shapes like `name@example.comw1317280858` (TLD with
+    // digits), but Resend rejects them, so every confirmation email to the
+    // new member would fail (#TA99oi24, 2026-12-01). Login is left alone so
+    // an existing member with a bad stored address can still get in.
+    if (mode === 'register' && !normalizeMemberEmail(email)) {
+      setError(t.badEmail);
+      return;
+    }
     try {
       setLoading(true);
       setError('');
@@ -107,6 +124,8 @@ export default function AuthModal({ isOpen, onClose }: AuthModalProps) {
         setError(locale === 'zh' ? '此電郵已被註冊' : 'Email already registered');
       } else if (message.includes('weak-password')) {
         setError(locale === 'zh' ? '密碼至少需要 6 個字元' : 'Password must be at least 6 characters');
+      } else if (message.includes('invalid-email')) {
+        setError(t.badEmail);
       } else {
         setError(message);
       }

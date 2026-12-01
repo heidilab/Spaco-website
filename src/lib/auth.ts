@@ -10,6 +10,7 @@ import {
   updateProfile,
 } from 'firebase/auth';
 import { doc, setDoc, getDoc, serverTimestamp } from 'firebase/firestore';
+import { normalizeMemberEmail } from './memberEmail';
 import { auth, db } from './firebase';
 
 const googleProvider = new GoogleAuthProvider();
@@ -43,7 +44,11 @@ export async function registerWithEmail(
   password: string,
   displayName: string
 ) {
-  const result = await createUserWithEmailAndPassword(auth, email, password);
+  // Same shape check staff get in 會員管理. Firebase Auth alone lets a TLD
+  // with digits through, and the stored address then breaks every email.
+  const normalized = normalizeMemberEmail(email);
+  if (!normalized) throw new Error('auth/invalid-email');
+  const result = await createUserWithEmailAndPassword(auth, normalized, password);
   await updateProfile(result.user, { displayName });
   await upsertUserProfile(result.user);
   return result.user;
