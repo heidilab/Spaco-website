@@ -35,7 +35,7 @@ import { refreshPasscodeAfterTimeChange } from './lockPasscode';
 import { venueHasNoElectronicLock } from './venueLock';
 import { buildBookingConfirmationEmail, generateWhatsAppLink } from './email';
 import { sendAutomatedEmail } from './emailAutomations';
-import { updateBookingOnCalendar, pushBookingToCalendar } from './googleCalendar';
+import { updateBookingOnCalendar, pushBookingToCalendar, removeBookingFromCalendar } from './googleCalendar';
 import type { AddOnOptions, BookingRecord, PeakDayConfig, PromoCode, UserProfile, Venue } from '@/types';
 
 export class BookingEditError extends Error {}
@@ -59,6 +59,9 @@ export interface BookingEditInput {
 export interface BookingEditSnapshot {
   date: string; startTime: string; endTime: string; endDate: string | null;
   venueId: string; guestCount: number; adultCount?: number; childCount?: number; addOnsLine: string;
+  /** The Calendar event the booking had before the edit, so the follow-up
+   *  can delete it from the OLD venue's calendar after a venue change. */
+  googleEventId?: string | null;
 }
 
 const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
@@ -75,6 +78,7 @@ export function editSnapshot(b: BookingRecord): BookingEditSnapshot {
   return {
     date: b.date, startTime: b.startTime, endTime: b.endTime, endDate: b.endDate || null,
     venueId: b.venueId, guestCount: b.guestCount, adultCount: b.adultCount, childCount: b.childCount,
+    googleEventId: b.googleEventId ?? null,
     addOnsLine: formatAddOnsForStaff(b.addOns, 'zh'),
   };
 }
@@ -214,6 +218,13 @@ export async function updateBookingServer(
     if (venueChanged) {
       patch.venueId = next.venueId;
       if (next.branchSlug) patch.branchSlug = next.branchSlug;
+      // The event lives on the OLD venue's calendar: a new one is pushed
+      // for the new venue, and the old one is remembered so it gets
+      // deleted (followUpAfterEdit) — before 2026-12-03 it was simply
+      // forgotten and stayed on the old branch's calendar as a ghost.
+      if (booking.googleEventId) {
+        patch.staleGoogleEvents = FieldValue.arrayUnion({ venueId: booking.venueId, eventId: booking.googleEventId });
+      }
       patch.googleEventId = null;
     }
 
@@ -404,6 +415,28 @@ export async function followUpAfterEdit(
     });
     const r = await sendAutomatedEmail({ automationKey: 'booking_confirmation', to: customerEmail, subject: tpl.subject, html: tpl.html });
     return r.sent ? 'done' : 'skipped';
+  });
+
+  // A venue change leaves the old event on the old venue's calendar:
+  // delete every such ghost (recorded on the booking, or seen in the
+  // snapshot the caller took before the edit) before syncing the new one.
+  await run('gcal_stale', async () => {
+    const redirectUri = `${origin}/api/google/callback`;
+    const stale = [...(fresh.staleGoogleEvents || [])];
+    const prev = opts.previousSnapshot;
+    if (prev?.googleEventId && prev.venueId && prev.googleEventId !== fresh.googleEventId
+      && !stale.some((s) => s.eventId === prev.googleEventId)) {
+      stale.push({ venueId: prev.venueId, eventId: prev.googleEventId });
+    }
+    if (stale.length === 0) return 'skipped';
+    const remaining: typeof stale = [];
+    let firstError: unknown;
+    for (const s of stale) {
+      try { await removeBookingFromCalendar(redirectUri, { venueId: s.venueId, googleEventId: s.eventId }); }
+      catch (err) { remaining.push(s); firstError = firstError ?? err; }
+    }
+    await bookingRef.update({ staleGoogleEvents: remaining.length ? remaining : FieldValue.delete() });
+    if (remaining.length) throw firstError instanceof Error ? firstError : new Error(String(firstError));
   });
 
   await run('gcal', async () => {

@@ -5,6 +5,8 @@ import type { BookingRecord } from '@/types';
 // module touches (token, bookings, profiles) is served by the adminDb stub.
 const m = vi.hoisted(() => ({
   update: vi.fn(),
+  delete: vi.fn(),
+  bookingUpdate: vi.fn(),
   bookings: new Map<string, unknown>(),
   users: new Map<string, unknown>(),
   metaSet: vi.fn(),
@@ -13,12 +15,12 @@ const m = vi.hoisted(() => ({
 vi.mock('googleapis', () => ({
   google: {
     auth: { OAuth2: class { setCredentials() { /* noop */ } } },
-    calendar: () => ({ events: { update: m.update } }),
+    calendar: () => ({ events: { update: m.update, delete: m.delete } }),
   },
 }));
 
 vi.mock('@/lib/firebaseAdmin', () => {
-  const docRef = (collection: string, id: string) => ({ __c: collection, id });
+  const docRef = (collection: string, id: string) => ({ __c: collection, id, update: m.bookingUpdate });
   const snapFor = (ref: { __c: string; id: string }) => {
     const store = ref.__c === 'bookings' ? m.bookings : ref.__c === 'users' ? m.users : new Map();
     const data = store.get(ref.id);
@@ -43,11 +45,12 @@ vi.mock('@/lib/firebaseAdmin', () => {
 });
 
 import { buildEventDescription, buildEventSummary } from './googleCalendar';
-import { MAX_REFRESH_WRITES, decideEventRefresh, refreshStaleBookingEvents } from './googleCalendarRefresh';
+import { MAX_REFRESH_WRITES, decideEventRefresh, orphanReason, refreshStaleBookingEvents } from './googleCalendarRefresh';
 
 process.env.GOOGLE_OAUTH_CLIENT_ID = 'id';
 process.env.GOOGLE_OAUTH_CLIENT_SECRET = 'secret';
 process.env.GCAL_TST_ID = 'tst-calendar@group.calendar.google.com';
+process.env.GCAL_SW_ID = 'sw-calendar@group.calendar.google.com';
 
 const NOW = new Date('2026-11-15T12:00:00+08:00');
 const REDIRECT = 'https://spaco.test/api/google/callback';
@@ -89,6 +92,10 @@ const currentText = async (b: BookingRecord, name = 'Alice') => ({
 beforeEach(() => {
   m.update.mockReset();
   m.update.mockResolvedValue({ data: {} });
+  m.delete.mockReset();
+  m.delete.mockResolvedValue({ data: {} });
+  m.bookingUpdate.mockReset();
+  m.bookingUpdate.mockResolvedValue(undefined);
   m.metaSet.mockReset();
   m.metaSet.mockResolvedValue(undefined);
   m.bookings.clear();
@@ -122,6 +129,17 @@ describe('decideEventRefresh', () => {
   it('reads an HTML-rendered description as the same text', () => {
     const html = { ...rebuilt, description: 'Booking ID: bk1<br>Add-ons: BBQ Seafood Package<br><br>— Auto-synced from spacohk.com' };
     expect(decideEventRefresh(html, rebuilt)).toEqual({ action: 'unchanged' });
+  });
+});
+
+describe('orphanReason', () => {
+  it('names a dead booking\'s event and a replaced event, and leaves the current one alone', () => {
+    expect(orphanReason(booking({ status: 'cancelled' }), 'ev1')).toBe('booking_dead');
+    expect(orphanReason(booking({ status: 'payment_not_completed' }), 'ev1')).toBe('booking_dead');
+    expect(orphanReason(booking({ googleEventId: 'ev2' }), 'ev1')).toBe('replaced');
+    expect(orphanReason(booking({ googleEventId: undefined, staleGoogleEvents: [{ venueId: 'tst', eventId: 'ev1' }] }), 'ev1')).toBe('replaced');
+    expect(orphanReason(booking(), 'ev1')).toBeNull();
+    expect(orphanReason(booking({ googleEventId: undefined }), 'ev1')).toBeNull();
   });
 });
 
@@ -171,23 +189,78 @@ describe('refreshStaleBookingEvents', () => {
     expect(m.update).not.toHaveBeenCalled();
   });
 
-  it('skips cancelled, test, past, missing and orphaned bookings without calling Google', async () => {
-    const cancelled = booking({ id: 'c', status: 'cancelled', googleEventId: 'evc' });
+  it('skips test, past, missing and id-less bookings without calling Google', async () => {
     const test = booking({ id: 't', isTest: true, googleEventId: 'evt' });
     const past = booking({ id: 'p', date: '2026-11-01', googleEventId: 'evp' });
-    const orphan = booking({ id: 'o', googleEventId: 'ev-current' });
-    for (const b of [cancelled, test, past, orphan]) m.bookings.set(b.id, b);
+    const unpaid = booking({ id: 'u', status: 'awaiting_payment', googleEventId: 'evu' });
+    // A live booking whose event id a person cleared: not ours to judge.
+    const idless = booking({ id: 'n', googleEventId: undefined });
+    for (const b of [test, past, unpaid, idless]) m.bookings.set(b.id, b);
     const events = [
-      snapshot(cancelled, { description: 'old' }),
       snapshot(test, { description: 'old' }),
       snapshot(past, { description: 'old' }),
-      { ...snapshot(orphan, { description: 'old' }), eventId: 'ev-older-duplicate' },
+      snapshot(unpaid, { description: 'old' }),
+      { ...snapshot(idless, { description: 'old' }), eventId: 'ev-n' },
       { ...snapshot(booking({ id: 'gone' }), { description: 'old' }), bookingId: 'gone' },
     ];
     const r = await refreshStaleBookingEvents(REDIRECT, events, { now: NOW });
-    expect(r).toMatchObject({ candidates: 5, refreshed: 0, unchanged: 0, skipped: 5 });
+    expect(r).toMatchObject({ candidates: 5, refreshed: 0, unchanged: 0, removed: 0, skipped: 5 });
     expect(r.skippedBy).toEqual({ not_live: 2, past: 1, event_mismatch: 1, booking_missing: 1 });
     expect(m.update).not.toHaveBeenCalled();
+    expect(m.delete).not.toHaveBeenCalled();
+  });
+
+  it('deletes ghost events: a cancelled booking\'s, and the old one a venue change left behind (Heidi 2026-12-03)', async () => {
+    const cancelled = booking({ id: 'c', status: 'cancelled', googleEventId: 'evc' });
+    // Moved from TST to SW: the new event is ev-current on the SW calendar;
+    // the old one is still on the TST calendar.
+    const moved = booking({ id: 'o', venueId: 'sw-ab', googleEventId: 'ev-current', staleGoogleEvents: [{ venueId: 'tst', eventId: 'ev-older-duplicate' }] });
+    // Same, but the stale bookkeeping was never written (older edit).
+    const movedNoNote = booking({ id: 'o2', venueId: 'sw-ab', googleEventId: 'ev-current-2' });
+    for (const b of [cancelled, moved, movedNoNote]) m.bookings.set(b.id, b);
+    const events = [
+      snapshot(cancelled, { description: 'old' }),
+      { ...snapshot(moved, { description: 'old' }), eventId: 'ev-older-duplicate' },
+      { ...snapshot(movedNoNote, { description: 'old' }), eventId: 'ev-older-duplicate-2' },
+      { ...snapshot(moved), calendarId: 'sw-calendar@group.calendar.google.com', summary: 'x', description: 'x' },
+    ];
+    const r = await refreshStaleBookingEvents(REDIRECT, events, { now: NOW });
+    expect(r).toMatchObject({ candidates: 4, removed: 3, errors: 0 });
+    expect(r.removedBy).toEqual({ booking_dead: 1, replaced: 2 });
+    const deleted = m.delete.mock.calls.map((c) => c[0]);
+    expect(deleted).toEqual(expect.arrayContaining([
+      { calendarId: 'tst-calendar@group.calendar.google.com', eventId: 'evc' },
+      { calendarId: 'tst-calendar@group.calendar.google.com', eventId: 'ev-older-duplicate' },
+      { calendarId: 'tst-calendar@group.calendar.google.com', eventId: 'ev-older-duplicate-2' },
+    ]));
+    // The booking's current event is never deleted — it is refreshed.
+    expect(deleted.some((d) => d.eventId === 'ev-current')).toBe(false);
+    expect(m.update).toHaveBeenCalledTimes(1);
+    expect(m.update.mock.calls[0][0].eventId).toBe('ev-current');
+    // The bookkeeping note is cleared once the ghost is gone.
+    expect(m.bookingUpdate).toHaveBeenCalledTimes(1);
+  });
+
+  it('only lists ghosts on a dry run', async () => {
+    const cancelled = booking({ id: 'c', status: 'cancelled', googleEventId: 'evc' });
+    m.bookings.set(cancelled.id, cancelled);
+    const r = await refreshStaleBookingEvents(REDIRECT, [snapshot(cancelled)], { now: NOW, dryRun: true });
+    expect(r.orphans).toEqual([{ bookingId: 'c', eventId: 'evc', calendarId: 'tst-calendar@group.calendar.google.com', reason: 'booking_dead' }]);
+    expect(r.removed).toBe(0);
+    expect(m.delete).not.toHaveBeenCalled();
+  });
+
+  it('counts ghost deletes against the write cap', async () => {
+    const events = [];
+    for (let i = 0; i < MAX_REFRESH_WRITES + 3; i++) {
+      const b = booking({ id: `c${i}`, status: 'cancelled', googleEventId: `evc${i}` });
+      m.bookings.set(b.id, b);
+      events.push(snapshot(b));
+    }
+    const r = await refreshStaleBookingEvents(REDIRECT, events, { now: NOW });
+    expect(r.removed).toBe(MAX_REFRESH_WRITES);
+    expect(r.skippedBy.write_cap).toBe(3);
+    expect(m.delete).toHaveBeenCalledTimes(MAX_REFRESH_WRITES);
   });
 
   it('caps Google writes per run and counts the rest as skipped', async () => {

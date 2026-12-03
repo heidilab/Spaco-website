@@ -43,7 +43,7 @@ interface Status {
   venues: VenueRow[];
   legacy: Record<string, { lockId?: number; guideUrl?: string }>;
   effective: Record<string, number>;
-  lastRun: { lastRunAt: number | null; scanned?: number; generated?: number; reminded?: number; emailed?: number; skipped?: number; errors?: number; problems?: Array<{ bookingId: string; reason: string; error: string }> } | null;
+  lastRun: { lastRunAt: number | null; scanned?: number; generated?: number; reminded?: number; emailed?: number; skipped?: number; errors?: number; problems?: Array<{ bookingId: string; reason: string; error: string; venueName?: string; date?: string; startTime?: string; endTime?: string; explanation?: { what: string; todo: string } }> } | null;
   upcoming: Upcoming[];
 }
 
@@ -357,7 +357,13 @@ export default function LocksPage() {
             </p>
             {status.lastRun?.problems && status.lastRun.problems.length > 0 && (
               <ul className="text-xs text-rose-700 space-y-0.5">
-                {status.lastRun.problems.map((p) => <li key={p.bookingId}>#{p.bookingId.slice(0, 8)} · {p.reason}{p.error ? ` · ${p.error}` : ''}</li>)}
+                {status.lastRun.problems.map((p) => (
+                  <li key={p.bookingId}>
+                    {p.venueName ? `${p.venueName} · ${p.date || ''} ${p.startTime || ''}${p.endTime ? `–${p.endTime}` : ''} · ` : ''}
+                    #{p.bookingId.slice(0, 8)}
+                    {p.explanation ? ` · ${p.explanation.what}` : ` · ${p.reason}${p.error ? ` · ${p.error}` : ''}`}
+                  </li>
+                ))}
               </ul>
             )}
             <h3 className="font-semibold text-sm mt-2">{zh ? '未來 3 日嘅已確認訂單' : 'Confirmed bookings in the next 3 days'}</h3>

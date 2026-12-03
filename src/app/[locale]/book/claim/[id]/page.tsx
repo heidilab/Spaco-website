@@ -18,7 +18,7 @@ import {
 import { getUserProfile, updateUserWhatsapp } from '@/lib/firestore';
 import { adminApiFetch } from '@/lib/adminApiFetch';
 import { isValidHkPhone, normalizeHkPhone, formatHkPhone } from '@/lib/whatsapp';
-import { findAddOn, calculateSecurityDeposit } from '@/lib/pricing';
+import { findAddOn, calculateSecurityDeposit, addOnPartialPax } from '@/lib/pricing';
 import { hotpotSoupSummary, isHotpotPackage } from '@/lib/hotpot';
 import { adminDiscountAmount } from '@/lib/bookingMoney';
 import { findVenueNow, useVenueRegistryReady } from '@/lib/useRegistryVenue';
@@ -356,12 +356,14 @@ export default function ClaimBookingPage() {
                     if (!a) return null;
                     const entry = draft.addOns.find((x) => x.id === a.id);
                     const qty = entry?.quantity || 1;
+                    // A BBQ / hotpot package staff priced for part of the group.
+                    const pax = addOnPartialPax(entry);
                     const soups = isHotpotPackage(a.id) ? hotpotSoupSummary(entry?.options?.soupBases, locale) : '';
                     return (
                       <li key={a.id} className="text-sm text-ink flex items-start gap-2">
                         <Check size={14} className="text-emerald-500 mt-0.5 flex-shrink-0" />
                         <span>
-                          {a.name[locale]}{qty > 1 ? ` × ${qty}` : ''}
+                          {a.name[locale]}{pax ? (locale === 'zh' ? ` × ${pax} 位` : ` × ${pax} pax`) : qty > 1 ? ` × ${qty}` : ''}
                           {soups ? `（${locale === 'zh' ? '湯底：' : 'Soup base: '}${soups}）` : ''}
                         </span>
                       </li>

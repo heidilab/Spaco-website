@@ -582,6 +582,11 @@ export interface BookingRecord {
   draftId?: string;
   /** Google Calendar event id once this booking has been pushed (sync direction A). */
   googleEventId?: string;
+  /** Events this booking left on another branch's calendar when staff
+   *  moved it to a different venue (the old event id is replaced, not
+   *  reused). The edit follow-up deletes them; the cancel flow and the
+   *  calendar sync cron retry any that survived. Cleared once gone. */
+  staleGoogleEvents?: Array<{ venueId: string; eventId: string }>;
   /** 內部備註 — a remark staff write for colleagues and the cleaner (things
    *  to prepare, things to watch). Never shown to the customer. Saved via
    *  /api/admin/booking-remark, which also rewrites the Google Calendar

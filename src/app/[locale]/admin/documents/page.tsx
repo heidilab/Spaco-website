@@ -27,6 +27,8 @@ import {
   addOnEntryUnitPrice, addOnEntryTotal,
 } from '@/lib/pricing';
 import { isCustomAddOnId } from '@/lib/addOnConfig';
+import { cateringTiersOn } from '@/lib/cateringCatalog';
+import { CATERING_DELIVERY_ZONES } from '@/lib/cateringMenu';
 import { adminDiscountAmount } from '@/lib/bookingMoney';
 import { HOTPOT_EXTRA_SOUP_PRICE, hotpotSoupSummary, isHotpotPackage } from '@/lib/hotpot';
 import { findVenueNow, useVenueRegistryReady } from '@/lib/useRegistryVenue';
@@ -410,6 +412,20 @@ export default function AdminDocumentsPage() {
           // $780" again on PDFs that re-derive amount.
           quantity = 1;
           unitPrice = amount;
+        } else if (addOn.id === 'catering') {
+          // 美食到會: tier + dishes + delivery + cutlery, the total it was
+          // sold at (else today's price for the delivery date) — the same
+          // number checkout and finance use. Fell through to the per-unit
+          // fallback before (unit price 0 × 1), so the receipt listed the
+          // catering with a HK$0 amount (Heidi 2026-12-03).
+          amount = addOnEntryTotal(addOn, b.date);
+          quantity = 1;
+          unitPrice = amount;
+        } else if (addOn.id === 'early-setup') {
+          // Per-hour price stamped when sold, × hours (lib/finance does the same).
+          unitPrice = addOnEntryUnitPrice(addOn, { id: b.venueId });
+          quantity = addOn.quantity || 1;
+          amount = unitPrice * quantity;
         } else if (isCustomAddOnId(addOn.id)) {
           const unit = customAddOnUnit(addOn);
           unitPrice = addOnEntryUnitPrice(addOn, { id: b.venueId });
@@ -434,6 +450,20 @@ export default function AdminDocumentsPage() {
           const staffSetup = !!addOn.options?.staffSetup;
           const suffix = `(${pipes} pipe${pipes > 1 ? 's' : ''} / ${heads} head${heads > 1 ? 's' : ''}${staffSetup ? ' + staff setup' : ''})`;
           description = `${cfg.name.en} ${cfg.name.zh} ${suffix}`;
+        }
+        // Catering: tier, portions and delivery under the line, so the
+        // customer can tell what the amount covers.
+        if (addOn.id === 'catering') {
+          const o = addOn.options || {};
+          const tier = cateringTiersOn(b.date).find((t) => t.id === o.tierId);
+          const portions = (o.dishCodes || []).length;
+          const zone = CATERING_DELIVERY_ZONES.find((z) => z.id === o.deliveryZoneId);
+          const parts = [
+            tier ? `${tier.paxRange.min}-${tier.paxRange.max} pax 套餐` : null,
+            portions ? `${portions} 盤 dishes` : null,
+            zone ? `Delivery 送貨: ${zone.label.en} ${zone.label.zh}${o.doorstepDelivery ? ' (door-to-door 送上門)' : ''}` : null,
+          ].filter(Boolean);
+          description = `${cfg.name.en} ${cfg.name.zh}${parts.length ? `\n${parts.join('\n')}` : ''}`;
         }
         // Hotpot: print the soup-base picks under the package line.
         if (isHotpotPackage(addOn.id)) {

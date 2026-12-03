@@ -20,6 +20,7 @@ import {
   getShishaFlavorLabel,
   venueDrinksIncluded,
   calcShishaPrice, stampAddOnPrices, shishaPrices, shishaFlavors,
+  PARTIAL_PAX_ADDON_IDS,
 } from '@/lib/pricing';
 import { useAddOnConfig } from '@/lib/addOnConfigClient';
 import type { DirectBookingClash } from '@/lib/directBookingClashes';
@@ -89,6 +90,17 @@ export default function AdminNewBookingPage() {
   const guestCount = adultCount + childCount;
   const adultEquiv = adultCount + 0.5 * childCount;
   const [addOnQty, setAddOnQty] = useState<Record<string, number>>({});
+  // BBQ / hotpot packages for only PART of the group (Heidi 2026-12-03):
+  // a WhatsApp deal may be 20 pax of venue but BBQ for 12. The head
+  // count typed per add-on id, '' = everyone — stored as `options.pax`
+  // on the entry, exactly as the booking-edit page does, so pricing,
+  // receipts and the cleaner's note all read the same number. The
+  // customer site never offers this: there BBQ follows the head count.
+  const [addOnPax, setAddOnPax] = useState<Record<string, string>>({});
+  const partialPaxOf = (id: string): number => {
+    const n = Number(addOnPax[id]);
+    return (PARTIAL_PAX_ADDON_IDS as readonly string[]).includes(id) && Number.isFinite(n) && n > 0 ? n : 0;
+  };
   // Admin-defined custom add-ons (name + price). Same shape as on the
   // booking-edit page; entries get a `custom-<timestamp>` id and the
   // customName + customPrice live on options. Customers never see
@@ -295,7 +307,8 @@ export default function AdminNewBookingPage() {
         if (id === 'catering' && cateringSelection) {
           return { id, quantity: 1, options: cateringSelection };
         }
-        return { id, quantity };
+        const pax = partialPaxOf(id);
+        return pax > 0 ? { id, quantity, options: { pax } } : { id, quantity };
       }),
     ...customAddOns
       .filter((c) => c.name.trim() !== '' && c.price >= 0)
@@ -1342,7 +1355,9 @@ export default function AdminNewBookingPage() {
                           />
                           <span className="text-xs text-ink-soft">
                             {qty > 0
-                              ? (locale === 'zh' ? `全部 ${guestCount} 人` : `All ${guestCount} guests`)
+                              ? partialPaxOf(a.id) > 0
+                                ? (locale === 'zh' ? `只計 ${partialPaxOf(a.id)} 位` : `${partialPaxOf(a.id)} pax`)
+                                : (locale === 'zh' ? `全部 ${guestCount} 人` : `All ${guestCount} guests`)
                               : (locale === 'zh' ? '勾選即按人數' : 'Tick to apply per-head')}
                           </span>
                         </label>
@@ -1354,6 +1369,26 @@ export default function AdminNewBookingPage() {
                         </div>
                       )}
                     </div>
+
+                    {/* BBQ / hotpot packages: everyone by default, or only the
+                     *  number of guests staff agreed with the customer. */}
+                    {isPerHead && qty > 0 && (PARTIAL_PAX_ADDON_IDS as readonly string[]).includes(a.id) && (
+                      <div className="border-t border-white/60 px-3 py-2 flex flex-wrap items-center gap-1.5 text-xs text-ink-soft bg-white/30">
+                        <span>{locale === 'zh' ? '加幾多位' : 'For how many'}</span>
+                        <input
+                          type="number" min={1} step={0.5} inputMode="decimal"
+                          value={addOnPax[a.id] || ''}
+                          placeholder={locale === 'zh' ? `全部 ${guestCount} 人` : `all ${guestCount}`}
+                          onChange={(e) => setAddOnPax((prev) => ({ ...prev, [a.id]: e.target.value }))}
+                          className="w-24 rounded-lg border border-charcoal/15 bg-white px-2 py-1 text-xs text-ink"
+                        />
+                        <span>
+                          {partialPaxOf(a.id) > 0
+                            ? (locale === 'zh' ? `只計 ${partialPaxOf(a.id)} 位（場租仍按 ${guestCount} 人計）` : `charged for ${partialPaxOf(a.id)} (venue still ${guestCount} pax)`)
+                            : (locale === 'zh' ? '留空＝全部人（小童半價）' : 'blank = everyone (children half)')}
+                        </span>
+                      </div>
+                    )}
 
                     {/* 火鍋湯底 — one pick per pot (1 under 15 guests, +1
                      *  per extra soup base, 2 from 15). Optional here. */}

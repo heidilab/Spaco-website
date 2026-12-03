@@ -127,9 +127,13 @@ export async function cancelBookingServer(bookingId: string, actor: Actor, origi
   const b = state.booking;
   const redirectUri = `${origin}/api/google/callback`;
   await runEffect(effects, errors, 'gcal', async () => {
-    if (!b.googleEventId) return 'skipped';
-    await removeBookingFromCalendar(redirectUri, { venueId: b.venueId, googleEventId: b.googleEventId });
-    await ref.update({ googleEventId: null });
+    // The live event, plus any ghost left on another branch's calendar
+    // by an earlier venue change that the edit follow-up could not clear.
+    const stale = b.staleGoogleEvents || [];
+    if (!b.googleEventId && stale.length === 0) return 'skipped';
+    for (const s of stale) await removeBookingFromCalendar(redirectUri, { venueId: s.venueId, googleEventId: s.eventId });
+    if (b.googleEventId) await removeBookingFromCalendar(redirectUri, { venueId: b.venueId, googleEventId: b.googleEventId });
+    await ref.update({ googleEventId: null, ...(stale.length ? { staleGoogleEvents: FieldValue.delete() } : {}) });
   });
   await runEffect(effects, errors, 'lock', async () => {
     if (!b.lockPasscode) return 'skipped';

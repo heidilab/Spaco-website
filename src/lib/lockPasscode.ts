@@ -128,15 +128,22 @@ export async function getLockGuideUrlForVenue(venueId: string): Promise<string |
   return undefined;
 }
 
-/** Read the customer's email + display name (from BookingRecord.userId). */
-async function getCustomerContact(userId: string): Promise<{ email: string; name: string } | null> {
-  const snap = await adminDb.collection('users').doc(userId).get();
-  if (!snap.exists) return null;
-  const profile = snap.data() as UserProfile;
-  return {
-    email: profile.email,
-    name:  profile.displayName || profile.email.split('@')[0],
-  };
+/** The customer's email + name: the member profile when the booking has
+ *  one, else what staff typed on the booking (a CS-made / guest booking
+ *  has `userId: null` — reading `users/null` threw "documentPath is not
+ *  a valid resource path" and the sweep reported the booking as failed
+ *  every morning; Heidi 2026-12-03). */
+async function getCustomerContact(b: Pick<BookingRecord, 'userId' | 'customerEmail' | 'customerName'>): Promise<{ email: string; name: string } | null> {
+  if (b.userId) {
+    const snap = await adminDb.collection('users').doc(b.userId).get();
+    if (snap.exists) {
+      const profile = snap.data() as UserProfile;
+      if (profile.email) return { email: profile.email, name: profile.displayName || profile.email.split('@')[0] };
+    }
+  }
+  const email = (b.customerEmail || '').trim();
+  if (!email) return null;
+  return { email, name: (b.customerName || '').trim() || email.split('@')[0] };
 }
 
 // ─────────────────────────────────────────────────────────────
@@ -211,7 +218,7 @@ export async function emailPasscode(bookingId: string): Promise<{ sent: boolean;
   if (!snap.exists) return { sent: false, reason: 'booking-not-found' };
   const b = { id: bookingId, ...snap.data() } as BookingRecord;
   if (!b.lockPasscode?.passcode) return { sent: false, reason: 'no-passcode' };
-  const contact = await getCustomerContact(b.userId);
+  const contact = await getCustomerContact(b);
   if (!contact) return { sent: false, reason: 'no-contact' };
   const venue = await resolveVenueServer(b.venueId);
   const lockGuideImageUrl = await getLockGuideUrlForVenue(b.venueId);
@@ -285,7 +292,7 @@ export async function processBookingForLockAccess(bookingId: string): Promise<Pr
   // ─── Branch A: Send balance reminder ───
   if (check.shouldRemindBalance) {
     try {
-      const contact = await getCustomerContact(b.userId);
+      const contact = await getCustomerContact(b);
       if (!contact) {
         return { bookingId, action: 'error', reason: 'no-contact', error: 'user profile missing' };
       }
@@ -419,9 +426,26 @@ export async function sweepUpcomingBookings(): Promise<{
     .filter((d) => (d.data() as BookingRecord).status === 'confirmed')
     .map((d) => d.id);
 
+  const byId = new Map(snap.docs.map((d) => [d.id, d.data() as BookingRecord]));
+
   const results: ProcessResult[] = [];
   for (const id of ids) {
     results.push(await processBookingForLockAccess(id));
+  }
+  // Which booking each failure is about — branch, date, time — so the
+  // alert and the 門鎖設定 page read as bookings, not ids (Heidi
+  // 2026-12-03: 「你俾訂單號我，我係唔會知嗰張訂單係 book 咗邊間分店」).
+  const failed: LockFailure[] = [];
+  for (const r of results) {
+    if (r.action !== 'error') continue;
+    const b = byId.get(r.bookingId);
+    const venue = b ? await resolveVenueServer(b.venueId).catch(() => undefined) : undefined;
+    failed.push({
+      bookingId: r.bookingId, reason: r.reason, error: (r.error || '').slice(0, 300),
+      venueName: venue?.name.zh || b?.branchSlug || b?.venueId || '',
+      date: b?.date || '', startTime: b?.startTime || '', endTime: b?.endTime || '',
+      customerName: b?.customerName || '',
+    });
   }
   // What happened, for the 門鎖設定 page (the cron's JSON went nowhere).
   try {
@@ -431,31 +455,119 @@ export async function sweepUpcomingBookings(): Promise<{
       scanned: ids.length,
       generated: count('generated'), reminded: count('reminded'), emailed: count('emailed'),
       skipped: count('skipped'), errors: count('error'),
-      problems: results.filter((r) => r.action === 'error').map((r) => ({ bookingId: r.bookingId, reason: r.reason, error: (r.error || '').slice(0, 300) })),
+      problems: failed.map((f) => ({ ...f, explanation: explainLockFailure(f.reason, f.error) })),
     }, { merge: true });
   } catch (err) {
     console.warn('[lockPasscode] status write failed', err);
   }
   // Failures reach a person (site review, lock #4): one email per sweep
   // listing the bookings whose passcode could not be issued.
-  const failed = results.filter((r) => r.action === 'error');
   if (failed.length > 0) {
     try {
       const { getStaffNotificationRecipients } = await import('./emailAutomations');
       const { sendEmail } = await import('./email');
       const to = await getStaffNotificationRecipients();
       const base = process.env.NEXT_PUBLIC_APP_URL || 'https://spacohk.com';
-      const lines = failed.map((r) => `• <a href="${base}/zh/admin/bookings/${r.bookingId}">#${r.bookingId.slice(0, 8)}</a>：${r.reason || ''} ${(r.error || '').slice(0, 160)}`).join('<br>');
+      const html = lockFailureAlertHtml(failed, base);
       await Promise.all(to.map((addr) => sendEmail({
         to: addr,
         subject: `⚠️ 門鎖密碼未能發出（${failed.length} 張單）`,
-        html: `<p>今日 09:00 嘅門鎖密碼掃描有 ${failed.length} 張單未能發出密碼：</p><p>${lines}</p><p>請去 後台 → 門鎖設定 查看並重試，或者手動設定密碼。</p>`,
+        html,
       })));
     } catch (err) {
       console.warn('[lockPasscode] failure alert failed', err);
     }
   }
   return { scanned: ids.length, results };
+}
+
+/** One failed booking in the morning sweep, with what a person needs to
+ *  find it: the branch, the day and the time. */
+export interface LockFailure {
+  bookingId: string;
+  reason: string;
+  error: string;
+  venueName: string;
+  date: string;
+  startTime: string;
+  endTime: string;
+  customerName?: string;
+}
+
+/** The failure in plain words, plus what to do about it. The sweep's
+ *  reasons are short codes and the errors are raw TTLock / Firestore
+ *  text, which the alert used to forward as-is (Heidi 2026-12-03:
+ *  「我根本睇唔明佢嘅問題係咩」). */
+export function explainLockFailure(reason: string, error: string): { what: string; todo: string } {
+  const e = (error || '').toLowerCase();
+  const profileRead = e.includes('documentpath') || e.includes('resource path');
+  if (reason === 'email-failed') {
+    return {
+      what: profileRead
+        ? '門鎖密碼已經出咗，但系統讀唔到客人嘅聯絡資料（呢張單無會員帳號），所以密碼 email 未能發出。'
+        : '門鎖密碼已經出咗，但發密碼 email 俾客人嗰步失敗。',
+      todo: '打開預約頁，確認客人 email 無錯，再用「重發密碼 email」；或者直接 WhatsApp 密碼俾客人。',
+    };
+  }
+  if (reason === 'balance-reminder-failed') {
+    return {
+      what: profileRead
+        ? '客人仲有尾數未付，但系統讀唔到客人嘅聯絡資料（呢張單無會員帳號），所以尾數提醒 email 未能發出。密碼要等尾數清咗先會出。'
+        : '客人仲有尾數未付，發尾數提醒 email 嗰步失敗。密碼要等尾數清咗先會出。',
+      todo: '請 WhatsApp 客人追尾數；收到之後喺預約頁記錄付款，密碼會喺下次掃描（每日 09:00）自動出，或者按「立即出密碼」。',
+    };
+  }
+  if (reason === 'no-contact') {
+    return {
+      what: '呢張單無客人 email（無會員帳號，亦無填 email），所以密碼／尾數提醒 email 發唔到。',
+      todo: '喺預約頁補返客人 email（或者連結會員帳號），再重試；或者直接 WhatsApp 密碼俾客人。',
+    };
+  }
+  if (reason === 'no-lockid') {
+    return { what: '呢間分店未設定 TTLock 門鎖 ID，系統唔知要寫入邊個門鎖。', todo: '去 後台 → 分店管理 填返門鎖 ID，或者手動設定密碼。' };
+  }
+  if (reason === 'ttlock-not-configured') {
+    return { what: 'TTLock 嘅系統設定（API 帳號）缺失，所有分店都出唔到密碼。', todo: '請通知技術支援檢查 Vercel 環境變數。' };
+  }
+  if (reason === 'generation-failed') {
+    if (e.includes('-2012') || e.includes('not connected to any gateway')) {
+      return {
+        what: '門鎖連接唔到 Gateway（門鎖或 Gateway 離線 — 多數係 Gateway 冇電、冇 Wi-Fi，或者門鎖電池太低），密碼寫唔入門鎖。',
+        todo: '請現場同事檢查 Gateway 有冇著燈同 Wi-Fi，門鎖電池夠唔夠；搞掂之後去 後台 → 門鎖設定 按重試。趕時間可以用 TTLock App 手動開一個密碼，再喺預約頁「手動設定密碼」記錄低。',
+      };
+    }
+    if (/failed or means no|errcode[: ]*1\b|: 1 /.test(e) || e.endsWith(' 1')) {
+      return {
+        what: 'TTLock 回覆「失敗」（錯誤碼 1）— 通常係門鎖當刻離線、Gateway 冇回應，或者呢個時段嘅密碼額已滿，密碼寫唔入門鎖。',
+        todo: '請現場同事檢查 Gateway 同門鎖狀態，稍後去 後台 → 門鎖設定 按重試；趕時間可以用 TTLock App 手動開密碼，再喺預約頁「手動設定密碼」記錄低。',
+      };
+    }
+    return {
+      what: '向 TTLock 寫入密碼失敗。',
+      todo: '去 後台 → 門鎖設定 按重試；如果一直失敗，用 TTLock App 手動開密碼，再喺預約頁「手動設定密碼」記錄低。',
+    };
+  }
+  return { what: `密碼流程出錯（${reason || '不明'}）。`, todo: '去 後台 → 門鎖設定 查看並重試，或者手動設定密碼。' };
+}
+
+/** The morning alert: one block per booking — branch · date · time, the
+ *  customer, what went wrong in plain words and what to do, with the raw
+ *  error kept small underneath for whoever debugs it. */
+export function lockFailureAlertHtml(failed: LockFailure[], base: string): string {
+  const esc = (t: string) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  const blocks = failed.map((f) => {
+    const { what, todo } = explainLockFailure(f.reason, f.error);
+    const when = [f.date, f.startTime && f.endTime ? `${f.startTime}–${f.endTime}` : f.startTime].filter(Boolean).join(' ');
+    const head = [f.venueName, when].filter(Boolean).join(' · ') || '（搵唔到預約資料）';
+    return `<div style="margin:0 0 16px;padding:12px 14px;border:1px solid #e5e7eb;border-radius:10px;">
+  <p style="margin:0 0 4px;font-size:15px;"><strong>${esc(head)}</strong></p>
+  <p style="margin:0 0 8px;color:#374151;">預約 <a href="${base}/zh/admin/bookings/${f.bookingId}">#${f.bookingId.slice(0, 8)}</a>${f.customerName ? ` · ${esc(f.customerName)}` : ''}</p>
+  <p style="margin:0 0 4px;"><strong>發生咩事：</strong>${esc(what)}</p>
+  <p style="margin:0 0 6px;"><strong>點處理：</strong>${esc(todo)}</p>
+  ${f.error ? `<p style="margin:0;font-size:11px;color:#9ca3af;">技術資料：${esc(f.reason)} — ${esc(f.error.slice(0, 160))}</p>` : ''}
+</div>`;
+  });
+  return `<p>今日 09:00 嘅門鎖密碼掃描有 ${failed.length} 張單未能發出密碼：</p>${blocks.join('')}<p>處理完可以去 後台 → 門鎖設定 按重試；每日 09:00 嘅掃描都會自動再試一次。</p>`;
 }
 
 /**

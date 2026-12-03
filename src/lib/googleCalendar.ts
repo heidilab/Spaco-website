@@ -669,6 +669,26 @@ export async function updateBookingOnCalendar(
   }
 }
 
+/** Delete one event from one calendar — the calendar is given, not
+ *  derived from a venue, so a sync pass can remove an orphan exactly
+ *  where it found it. Idempotent: 404 / 410 (already gone) is success. */
+export async function deleteCalendarEvent(
+  redirectUri: string,
+  args: { calendarId: string; eventId: string },
+): Promise<void> {
+  const stored = await getStoredToken();
+  if (!stored) return;
+  const oauth2 = buildOAuthClient(redirectUri);
+  oauth2.setCredentials({ refresh_token: stored.refresh_token });
+  const cal = google.calendar({ version: 'v3', auth: oauth2 });
+  try {
+    await cal.events.delete({ calendarId: args.calendarId, eventId: args.eventId });
+  } catch (err) {
+    const code = (err as { code?: number })?.code;
+    if (code !== 404 && code !== 410) throw err;
+  }
+}
+
 /** Update an existing event's status to cancelled OR delete it.
  *  Used when a booking is cancelled. Idempotent — silently ignores 404. */
 export async function removeBookingFromCalendar(
