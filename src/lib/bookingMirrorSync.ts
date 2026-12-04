@@ -296,7 +296,9 @@ export async function runBookingMirror(opts: { budgetMs?: number; branchKey?: st
         if (!stored.sheet) delete stored.sheet;
         statePatch.push([['branches', branchKey, 'months', m], stored]);
       }
-      statePatch.push([['branches', branchKey, 'lastRunAt'], FieldValue.serverTimestamp()]);
+      // A branch the deadline cut off before its first month did not run:
+      // leave lastRunAt alone so it goes first next time.
+      if (result.months.length > 0) statePatch.push([['branches', branchKey, 'lastRunAt'], FieldValue.serverTimestamp()]);
       statePatch.push([['branches', branchKey, 'lastError'], result.months.find((x) => x.error)?.error || '']);
     } catch (e) {
       result.error = (e instanceof Error ? e.message : String(e)).slice(0, 400);
