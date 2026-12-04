@@ -247,6 +247,15 @@ export async function runBookingMirror(opts: { budgetMs?: number; branchKey?: st
   const cfg = await getReceiptsConfig();
   const targets = Object.entries(cfg.bookingMirror || {}).filter(([k, t]) => t && t.env === env && (!opts.branchKey || k === opts.branchKey));
   if (targets.length === 0) return { env, branches: [], partial: false, skipped: `no booking-mirror workbook chosen for ${env}` };
+  // Longest-waiting branch first. The budget is shared by every branch, so
+  // a fixed order let the first branches eat it all and the last one never
+  // got written (CWB, 2026-12-04).
+  const state = await getMirrorState().catch(() => ({} as BookingMirrorState));
+  const ranAt = (k: string): number => {
+    const v = state.branches?.[k]?.lastRunAt as { toMillis?: () => number } | undefined;
+    return typeof v?.toMillis === 'function' ? v.toMillis() : 0;
+  };
+  targets.sort((a, b) => ranAt(a[0]) - ranAt(b[0]));
   const summary: MirrorRunSummary = { env, branches: [], partial: false };
   for (const [branchKey, target] of targets) {
     const result: BranchMirrorResult = { branchKey, months: [], path: target.path };

@@ -295,7 +295,11 @@ export function bookingBlock(
       const txSum = b.txs.reduce((s, t) => s + t.amount, 0);
       set(layout.txTotal, span > 1 ? `=SUM(${layout.txAmount}${row}:${layout.txAmount}${row + span - 1})` : (b.txs.length ? money(txSum) || 0 : ''));
     }
-    set(layout.total, `=SUM(${salesFrom}${r}:${salesTo}${r})`);
+    // Total only on the first line: L is merged down the block, and Excel
+    // keeps just the top cell of a merge. A formula written on the lower
+    // lines vanished on merge, so every later diff saw "formula expected,
+    // cell blank" and rewrote the block each run (2026-12-04 loop).
+    if (i === 0) set(layout.total, `=SUM(${salesFrom}${r}:${salesTo}${r})`);
     const t = b.txs[i];
     if (t) {
       set(layout.txDate, t.date ? (excelDateSerial(t.date) ?? t.date) : '');

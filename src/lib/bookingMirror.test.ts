@@ -73,7 +73,7 @@ describe('analyzeBand', () => {
       ...HEADER,
       6: { v: { A: d('2026-11-06'), B: '18:00-23:00', C: 12, D: 3480, M: d('2026-10-15'), N: 'FPS', O: 4480, P: 4480, S: 'IG' }, f: { L: '=SUM(D6:K6)' } },
       7: { v: { A: d('2026-11-13'), B: '20:00-01:00', C: 7, D: 2030, M: d('2026-11-13'), N: 'Kpay', O: 2740, Q: 'Kpay', V: 'bk-owned' }, f: { L: '=SUM(D7:K7)', P: '=SUM(O7:O8)' } },
-      8: { v: { M: d('2026-11-14'), N: 'Kpay', O: 500 }, f: { L: '=SUM(D8:K8)' } },
+      8: { v: { M: d('2026-11-14'), N: 'Kpay', O: 500 } }, // L merged into row 7 — no formula of its own
       ...blankBand(9, 30),
       31: { v: { A: d('2026-11-26'), Q: "Yau's", R: 1552, U: '飲品', V: 'exp1' }, f: { L: '=SUM(D31:K31)' } },
       ...TAIL(33),
@@ -124,7 +124,7 @@ describe('planBookingMirror', () => {
     const b2 = writes[1].formulas;
     expect(b2[0][15]).toBe('=SUM(O7:O8)'); expect(b2[0][13]).toBe('Kpay'); expect(b2[1][13]).toBe('Kpay'); expect(b2[1][14]).toBe(1740);
     expect(b2[0][16]).toBe('Kpay'); expect(b2[0][17]).toBe(41.1); expect(b2[0][9]).toBe(41.1);
-    expect(b2[1][11]).toBe('=SUM(D8:K8)'); expect(b2[1][21]).toBe('');
+    expect(b2[1][11]).toBe(''); expect(b2[1][21]).toBe(''); // L is merged down the block: formula on the top line only
     const merges = ofKind(plan.ops, 'merge') as Extract<MirrorOp, { op: 'merge' }>[];
     expect(merges.map((m) => m.range)).toEqual(expect.arrayContaining(['A7:A8', 'L7:L8', 'P7:P8', 'Q7:Q8', 'S7:S8', 'U7:U8']));
     expect(merges.some((m) => m.range.startsWith('M') || m.range.startsWith('O'))).toBe(false);
@@ -164,6 +164,24 @@ describe('planBookingMirror', () => {
     const again = planBookingMirror({ ...g, layout, bookings: [b] });
     expect(again.ops).toEqual([]);
     expect(again.placed[0].changed).toBe(false);
+  });
+
+  it('is a no-op for a two-line booking once Excel has merged its columns (lower L / P / Q cells come back blank)', () => {
+    const g = fresh();
+    const layout = detectBookingLayout(g.values, g.origin)!;
+    const two = bk({ id: 'B2', date: '2026-11-13', startTime: '20:00', txs: [{ date: '2026-11-01', method: 'kpay', amount: 1000 }, { date: '2026-11-13', method: 'kpay', amount: 2480 }], dr: [{ vendor: 'Kpay (est.)', amount: 52.2 }] });
+    const first = planBookingMirror({ ...g, layout, bookings: [two] });
+    const w = ofKind(first.ops, 'write')[0] as Extract<MirrorOp, { op: 'write' }>;
+    expect(w.address).toBe('A6:V7');
+    const merged = new Set((ofKind(first.ops, 'merge') as Extract<MirrorOp, { op: 'merge' }>[]).map((m) => m.range[0]));
+    for (let i = 0; i < 2; i++) for (let k = 0; k < 22; k++) {
+      // Graph echoes a merged column's lower cells as '' — only the top cell keeps its value/formula.
+      const v = i > 0 && merged.has(COLS[k]) ? '' : w.formulas[i][k];
+      g.formulas[5 + i][k] = v; g.values[5 + i][k] = typeof v === 'string' && v.startsWith('=') ? 3480 : v;
+    }
+    const again = planBookingMirror({ ...g, layout, bookings: [two] });
+    expect(again.placed[0].changed).toBe(false);
+    expect(again.ops).toEqual([]);
   });
 
   it('clears a booking that left the month and restores the Total formula on its lines', () => {
