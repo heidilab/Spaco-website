@@ -304,6 +304,26 @@ function BookingPageInner({ venue }: { venue: Venue }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [venue, isWeekend, hours, minHours, guestCount, childCount, selectedAddOns, peakRule, addOnCfgVersion, selectedDate]);
 
+  // Pre-fill from the address (CS Hub 報價 link, 2026-12-06):
+  // ?date=YYYY-MM-DD&start=HH:MM&hours=5&guests=25&extras=bbq-standard,bbq-grill:2
+  // Read once on mount; anything malformed is ignored and the form
+  // keeps its defaults. The usual validation still runs on every field.
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const q = new URLSearchParams(window.location.search);
+    const date = q.get('date') || '';
+    if (/^\d{4}-\d{2}-\d{2}$/.test(date)) setSelectedDate(date);
+    const start = q.get('start') || '';
+    if (/^([01]\d|2[0-3]):(00|15|30|45)$/.test(start)) setStartTime(start);
+    const h = Number(q.get('hours'));
+    if (Number.isInteger(h) && h >= 1 && h <= 14) setHours(h);
+    const g = Number(q.get('guests'));
+    if (Number.isInteger(g) && g >= 1 && g <= 500) setAdultCount(g);
+    const extras = (q.get('extras') || '').split(',').map((t) => t.trim().split(':')[0].toLowerCase()).filter((id) => /^[a-z0-9-]+$/.test(id));
+    if (extras.length) setSelectedAddOns(extras.map((id) => ({ id, quantity: 1 })));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   // Add-on toggle
   const toggleAddOn = (id: string) => {
     const existing = selectedAddOns.find((a) => a.id === id);
