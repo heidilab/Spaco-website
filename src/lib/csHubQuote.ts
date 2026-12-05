@@ -75,3 +75,22 @@ export function bookingUrl(origin: string, slug: string, p: QuoteParams): string
   if (p.code) q.set('code', p.code);
   return `${origin}/zh/book/${slug}?${q.toString()}`;
 }
+
+/** Compress 15-minute start times into ranges for a message:
+ *  ['08:00','08:15',…,'14:00','19:00'] → 「08:00–14:00、19:00」. */
+export function startRanges(starts: string[]): string {
+  const out: string[] = [];
+  let i = 0;
+  while (i < starts.length) {
+    let j = i;
+    while (j + 1 < starts.length && toMin(starts[j + 1]) - toMin(starts[j]) === 15) j++;
+    out.push(j > i ? `${starts[i]}–${starts[j]}` : starts[i]);
+    i = j + 1;
+  }
+  return out.join('、');
+}
+
+/** Where bookingUrl points: the live site, or the one test address Heidi uses. */
+export function siteOrigin(env: string | undefined): string {
+  return env === 'production' ? 'https://spacohk.com' : 'https://spaco-test.vercel.app';
+}

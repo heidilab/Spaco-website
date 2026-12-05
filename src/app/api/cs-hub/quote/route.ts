@@ -13,8 +13,7 @@ import { calcPromoDiscount } from '@/lib/promoCodes';
 import { promoEligibilityReason } from '@/lib/promoEligibility';
 import { getBookingRules } from '@/lib/bookingRules';
 import { buildBusyIntervals, bookableStarts, type BusyRow } from '@/lib/csHubAvailability';
-import { parseQuoteParams, bookingEnd, bookingUrl, zhDate, hk, toMin, QUOTE_FIRST_START_MIN, QUOTE_LAST_START_MIN, type QuoteParams } from '@/lib/csHubQuote';
-import { getPublicOrigin } from '@/lib/kpay';
+import { parseQuoteParams, bookingEnd, bookingUrl, zhDate, hk, toMin, startRanges, siteOrigin, QUOTE_FIRST_START_MIN, QUOTE_LAST_START_MIN, type QuoteParams } from '@/lib/csHubQuote';
 import type { PromoCode, Venue } from '@/types';
 
 export const runtime = 'nodejs';
@@ -141,8 +140,9 @@ export async function GET(req: NextRequest) {
   const available = !busy.some((b) => wantStart < Date.parse(b.end) && Date.parse(b.start) < wantEnd);
   if (!available) {
     errors.push(`${when}${venue.name.zh} ${p.start} 開始嘅 ${p.hours} 小時已經有人預訂`);
-    const alt = bookableStarts(busy, p.date, p.hours).filter((t) => t !== p.start).slice(0, 4);
-    if (alt.length) suggestions.push(`同一日可以 ${alt.join('、')} 開始`);
+    const alt = bookableStarts(busy, p.date, p.hours).filter((t) => t !== p.start);
+    if (alt.length) suggestions.push(`同一日 ${startRanges(alt)} 開始都可以`);
+    else suggestions.push('同一日已經冇其他時段，可以問客人改日子或者另一間分店');
     return fail();
   }
 
@@ -179,7 +179,7 @@ export async function GET(req: NextRequest) {
   if (addOns.some((a) => a.id.startsWith('hotpot-'))) notes.push('火鍋湯底喺預約頁揀');
   if (peakRule?.surchargePerHead) notes.push(`${when}係特別日子${peakCfg?.note ? `（${peakCfg.note}）` : ''}，已計每位附加費 ${hk(peakRule.surchargePerHead)}`);
 
-  const origin = getPublicOrigin(req.nextUrl.origin);
+  const origin = siteOrigin(process.env.VERCEL_ENV);
   return NextResponse.json({
     ok: true,
     currency: 'HKD',

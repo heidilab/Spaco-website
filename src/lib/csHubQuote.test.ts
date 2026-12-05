@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { bookingEnd, bookingUrl, parseQuoteParams, zhDate } from './csHubQuote';
+import { bookingEnd, bookingUrl, parseQuoteParams, siteOrigin, startRanges, zhDate } from './csHubQuote';
 
 describe('csHubQuote', () => {
   it('parses a good query', () => {
@@ -20,5 +20,12 @@ describe('csHubQuote', () => {
     expect(zhDate('2026-12-20')).toBe('12 月 20 日（星期日）');
     expect(bookingUrl('https://spacohk.com', 'causeway-bay', { venue: 'cwb', date: '2026-12-20', start: '18:00', hours: 5, guests: 25, extras: [{ id: 'bbq-standard', quantity: 0 }], code: null }))
       .toBe('https://spacohk.com/zh/book/causeway-bay?date=2026-12-20&start=18%3A00&hours=5&guests=25&extras=bbq-standard');
+  });
+
+  it('compresses start times into ranges and picks the site origin', () => {
+    expect(startRanges(['08:00', '08:15', '08:30', '14:00', '19:00', '19:15'])).toBe('08:00–08:30、14:00、19:00–19:15');
+    expect(startRanges([])).toBe('');
+    expect(siteOrigin('production')).toBe('https://spacohk.com');
+    expect(siteOrigin('preview')).toBe('https://spaco-test.vercel.app');
   });
 });
