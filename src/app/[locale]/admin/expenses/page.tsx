@@ -169,15 +169,18 @@ export default function ExpensesPage() {
   const manualRows = rows.filter((r) => r.source === 'manual');
   // 單據自動入帳 (OneDrive) — counted like one-offs; 月結 reads them the same way.
   const receiptRows = rows.filter((r) => r.source === 'receipt');
+  // Lines Heidi typed in her Excel month sheet, read in by the import (2026-12-06).
+  const excelRows = rows.filter((r) => r.source === 'excel');
   const unreviewedReceipts = receiptRows.filter((r) => !r.reviewed).length;
   const totals = {
     recurring: recurringRows.reduce((s, r) => s + r.amount, 0),
     manual: manualRows.reduce((s, r) => s + r.amount, 0),
     receipt: receiptRows.reduce((s, r) => s + r.amount, 0),
+    excel: excelRows.reduce((s, r) => s + r.amount, 0),
     commission: commissionRows.reduce((s, r) => s + r.amount, 0),
     kpay: kpayTotals.fee,
   };
-  const grandTotal = totals.recurring + totals.manual + totals.receipt + totals.commission + totals.kpay;
+  const grandTotal = totals.recurring + totals.manual + totals.receipt + totals.excel + totals.commission + totals.kpay;
 
   async function handleAddManual() {
     if (!user || !newItem.trim() || !(parseFloat(newAmount) > 0)) return;
@@ -201,7 +204,7 @@ export default function ExpensesPage() {
     if (draft === undefined) return;
     const v = parseFloat(draft);
     if (!Number.isFinite(v) || v < 0 || v === r.amount) return;
-    if (r.source === 'receipt') { await patchReceipt(r.id, { amount: v }); return; }
+    if (r.source === 'receipt' || r.source === 'excel') { await patchReceipt(r.id, { amount: v }); return; }
     await updateExpense(r.id, { amount: v });
     await load();
   }
@@ -230,7 +233,7 @@ export default function ExpensesPage() {
   }
 
   async function removeReceipt(r: ExpenseRecord) {
-    if (!window.confirm(locale === 'zh' ? `刪除單據「${r.item}」？Excel 嗰行都會刪。` : `Delete receipt "${r.item}"? The Excel row goes too.`)) return;
+    if (!window.confirm(locale === 'zh' ? `刪除「${r.item}」？Excel 嗰行都會清走。` : `Delete "${r.item}"? The Excel row is cleared too.`)) return;
     setReceiptBusy(r.id);
     try {
       const res = await adminApiFetch(`/api/onedrive/expense?id=${encodeURIComponent(r.id)}`, { method: 'DELETE' });
@@ -320,6 +323,7 @@ export default function ExpensesPage() {
               [locale === 'zh' ? '固定開支' : 'Recurring', totals.recurring],
               [locale === 'zh' ? '雜項' : 'One-offs', totals.manual],
               [locale === 'zh' ? '單據' : 'Receipts', totals.receipt],
+              [locale === 'zh' ? 'Excel 手打' : 'Typed in Excel', totals.excel],
               [locale === 'zh' ? '佣金' : 'Commission', totals.commission],
               [
                 kpayTotals.estimatedLines === 0 && kpayTotals.actualLines > 0
@@ -501,6 +505,47 @@ export default function ExpensesPage() {
                 );
               })}
               {receiptRows.length === 0 && <p className="text-xs text-ink-soft italic">{locale === 'zh' ? '本月未有自動讀入嘅單據。' : 'No receipts read in this month.'}</p>}
+            </div>
+          </div>
+
+          {/* Excel 手打支出（由 Financial Master 讀入） */}
+          <div className="glass-card p-6">
+            <div className="flex items-center justify-between mb-1 gap-2 flex-wrap">
+              <h2 className="font-bold flex items-center gap-2"><Cloud size={15} className="text-pink" /> {locale === 'zh' ? 'Excel 手打支出（由 Financial Master 讀入）' : 'Typed in Excel (read from the Financial Master)'}</h2>
+              <a href={`/${locale}/admin/onedrive`} className="text-xs text-ink-soft hover:text-pink">{locale === 'zh' ? '連結設定 →' : 'Settings →'}</a>
+            </div>
+            <p className="text-xs text-ink-soft mb-3">
+              {locale === 'zh'
+                ? '你喺 Excel 月份 sheet 嘅 Expenses 區手打嘅行，每 15 分鐘會自動讀入呢度（已計入總支出）。喺 Excel 改金額、日期或刪行，呢度會跟住改；喺呢度改亦會寫返 Excel。'
+                : 'Lines you type in the Expenses block of the month sheet are read in here every 15 minutes (already in the total). Edits or deletions in Excel follow; edits here are written back.'}
+            </p>
+            <div className="space-y-1.5">
+              {excelRows.map((r) => {
+                const busyRow = receiptBusy === r.id;
+                return (
+                  <div key={r.id} className={`rounded-xl px-2 py-1.5 ${busyRow ? 'opacity-60' : ''}`}>
+                    <div className="flex items-center gap-2 text-sm flex-wrap">
+                      <input type="date" value={dateDrafts[r.id] ?? r.date} disabled={busyRow}
+                        onChange={(e) => setDateDrafts((p) => ({ ...p, [r.id]: e.target.value }))}
+                        onBlur={() => { const v = dateDrafts[r.id]; if (v && v !== r.date) patchReceipt(r.id, { date: v }); }}
+                        className={`${inputCls} text-xs w-[8.5rem]`} />
+                      <input value={itemDrafts[r.id] ?? r.item} disabled={busyRow}
+                        onChange={(e) => setItemDrafts((p) => ({ ...p, [r.id]: e.target.value }))}
+                        onBlur={() => { const v = (itemDrafts[r.id] ?? '').trim(); if (v && v !== r.item) patchReceipt(r.id, { item: v }); }}
+                        className={`flex-1 min-w-[160px] ${inputCls}`} />
+                      <input type="number" value={amountDrafts[r.id] ?? String(r.amount)} disabled={busyRow}
+                        onChange={(e) => setAmountDrafts((p) => ({ ...p, [r.id]: e.target.value }))}
+                        onBlur={() => saveAmount(r)}
+                        className={`w-28 text-right ${inputCls}`} />
+                      {r.excel?.sheet && <span className="text-[11px] text-ink-soft whitespace-nowrap">{r.excel.sheet}{r.excel.row ? ` · ${locale === 'zh' ? '第' : 'row '}${r.excel.row}${locale === 'zh' ? ' 行' : ''}` : ''}</span>}
+                      <button onClick={() => removeReceipt(r)} disabled={busyRow}
+                        className="w-7 h-7 rounded-lg hover:bg-rose-50 text-rose-400 flex items-center justify-center"><Trash2 size={12} /></button>
+                    </div>
+                    {r.note && <div className="pl-1 mt-0.5 text-[11px] text-ink-soft">{r.note}</div>}
+                  </div>
+                );
+              })}
+              {excelRows.length === 0 && <p className="text-xs text-ink-soft italic">{locale === 'zh' ? '本月 Excel 未有手打支出行（或者未讀入）。' : 'No hand-typed Excel lines this month (or not read yet).'}</p>}
             </div>
           </div>
 

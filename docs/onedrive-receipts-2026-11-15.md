@@ -117,3 +117,17 @@ All new collections are server-only (Admin SDK); no Firestore rules change.
   expense stays.
 - Delta tokens older than Graph keeps (HTTP 410) restart from `latest`;
   anything uploaded in the gap must be re-uploaded or added by hand.
+
+## Excel 支出 → 網站（2026-12-06）
+
+Heidi 要「雙向」：除咗單據行寫入 Financial Master，佢喺月份 sheet Expenses 區手打嘅行亦要入返支出管理。
+
+- Cron `/api/cron/onedrive-excel-import`（每 15 分鐘，:11/:26/:41/:56）同後台 OneDrive 頁 3b「預覽／立即讀入」行 `runExcelExpenseImport`（`lib/excelExpenseImportServer.ts`）。每間舖讀本月同上月 sheet。
+- 純規劃器 `lib/excelExpenseImport.ts` `planExcelImport`：
+  - 手打行 = Vendor 有字、Amount 係數字（唔係公式）、Date 同 Vendor 之間嘅 booking 欄全部空（booking 行嘅 Q/R 係該單嘅 Kpay 費／佣金，網站自己計，唔會讀入）、V 欄冇 SPACO ID。
+  - 新行 → `expenses` doc（`source: 'excel'`，`createdBy: 'excel-import'`，`excel.{sheet,row}`），SPACO ID 寫入 V。
+  - 同月份網站已有、未寫過 Excel 嘅同金額同名行（例如 recurring 租金）→ 對上（adopt）：ID 寫入 V、doc 加 `excel`，唔會重複。
+  - 有 ID 嘅行（任何來源）：Excel 嘅金額／Vendor／日期／備註同 doc 唔同 → 改 doc（Vendor 只換 `vendor · summary` 嘅前半）。
+  - `source: 'excel'` 嘅 doc 喺同一張 sheet 搵唔到行 → 刪 doc；單據／網站行搵唔到只係報告（`missing`）。
+- 支出管理多咗「Excel 手打支出」一組（計入總支出同月結），改金額／項目／日期經 `/api/onedrive/expense` 寫返 Excel；刪行會清走 Excel 嗰行。
+- 限制：Excel 日期空白 → 用該月 1 號；同時喺兩邊改同一行以後寫嘅為準（匯入每 15 分鐘）。

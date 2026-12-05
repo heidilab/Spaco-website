@@ -62,6 +62,7 @@ export default function OneDrivePage() {
   const [busy, setBusy] = useState<string | null>(null);
   const [flash, setFlash] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
   const [syncResult, setSyncResult] = useState<string | null>(null);
+  const [importResult, setImportResult] = useState<{ dryRun: boolean; text: string } | null>(null);
 
   // Folder / file browser
   const [browseMode, setBrowseMode] = useState<'folder' | 'excel' | 'mirror' | null>(null);
@@ -351,6 +352,43 @@ export default function OneDrivePage() {
     finally { setBusy(null); }
   }
 
+  /** Excel 支出 → 網站 (2026-12-06): read the hand-typed Expenses lines of
+   *  every branch's current + previous month sheet into 支出管理. `dryRun`
+   *  lists what would happen; the cron does the same every 15 min. */
+  async function importExcel(dryRun: boolean) {
+    if (!dryRun && !confirm(zh
+      ? '即刻將每間舖 Excel 本月同上月 sheet 入面手打嘅支出行讀入支出管理？（之後每 15 分鐘會自動做）'
+      : 'Read the hand-typed expense lines of this and last month into Expenses now? (It then runs every 15 min.)')) return;
+    setBusy(dryRun ? 'import-preview' : 'import'); setImportResult(null);
+    try {
+      const res = await adminApiFetch('/api/onedrive/excel-import', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ dryRun }) });
+      const d = await res.json();
+      if (!res.ok) throw new Error(d.error || res.statusText);
+      const names = status?.branches || [];
+      const bn = (k: string) => names.find((b) => b.key === k)?.[zh ? 'zh' : 'en'] || k;
+      const money = (n: number) => `$${Math.round(n).toLocaleString()}`;
+      const lines: string[] = [];
+      for (const sh of d.sheets || []) {
+        const head = `${bn(sh.branchKey)}「${sh.sheet || sh.month}」`;
+        if (sh.error) { lines.push(`${head}：${zh ? '錯誤' : 'error'} ${sh.error}`); continue; }
+        const p = sh.plan || { creates: [], adopts: [], updates: [], deletes: [], missing: [], unknownIds: [] };
+        const parts: string[] = [];
+        if (p.creates.length) parts.push((zh ? `新讀入 ${p.creates.length} 行：` : `new ${p.creates.length}: `) + p.creates.map((c: { vendor: string; amount: number; row: number }) => `${c.vendor} ${money(c.amount)}（${zh ? '第' : 'row '}${c.row}${zh ? ' 行' : ''}）`).join('、'));
+        if (p.adopts.length) parts.push((zh ? `對上網站已有嘅 ${p.adopts.length} 行：` : `matched ${p.adopts.length}: `) + p.adopts.map((c: { vendor: string; amount: number }) => `${c.vendor} ${money(c.amount)}`).join('、'));
+        if (p.updates.length) parts.push((zh ? `Excel 改咗 ${p.updates.length} 行` : `${p.updates.length} edited in Excel`));
+        if (p.deletes.length) parts.push((zh ? `Excel 刪咗 ${p.deletes.length} 行（網站會跟住刪）：` : `${p.deletes.length} removed in Excel (deleted here too): `) + p.deletes.map((c: { item: string; amount: number }) => `${c.item} ${money(c.amount)}`).join('、'));
+        if (p.missing.length) parts.push((zh ? `${p.missing.length} 行網站單據喺 Excel 搵唔到（唔會刪）：` : `${p.missing.length} site rows missing in Excel (kept): `) + p.missing.map((c: { item: string; amount: number }) => `${c.item} ${money(c.amount)}`).join('、'));
+        if (p.unknownIds.length) parts.push(zh ? `${p.unknownIds.length} 行有 SPACO ID 但網站冇呢筆` : `${p.unknownIds.length} lines carry an ID the site does not know`);
+        lines.push(`${head}：${parts.length ? parts.join('；') : (zh ? '冇變動' : 'nothing to do')}${sh.applied ? (zh ? `（已做：新 ${sh.applied.created}、對上 ${sh.applied.adopted}、改 ${sh.applied.updated}、刪 ${sh.applied.deleted}）` : ` (done: ${sh.applied.created} new, ${sh.applied.adopted} matched, ${sh.applied.updated} edited, ${sh.applied.deleted} deleted)`) : ''}`);
+      }
+      if (!lines.length) lines.push(zh ? '冇搵到本月／上月嘅 sheet，或者未揀 Excel。' : 'No sheet for this or last month, or no workbook chosen.');
+      if (d.stoppedEarly) lines.push(zh ? '（時間到，未做完嘅會喺下次自動繼續）' : '(ran out of time — the rest continues on the next run)');
+      setImportResult({ dryRun, text: lines.join('\n') });
+      if (!dryRun) await load();
+    } catch (e) { setImportResult({ dryRun, text: (zh ? '錯誤：' : 'Error: ') + (e instanceof Error ? e.message : 'failed') }); }
+    finally { setBusy(null); }
+  }
+
   /** 「重寫 Excel」: move every receipt line to where the current rule puts
    *  it (bottom-up since 2026-11-16). Relays like syncNow. */
   async function rewriteExcel() {
@@ -585,6 +623,25 @@ export default function OneDrivePage() {
           </div>
 
           {browseMode === 'excel' && browserPanel}
+
+          {/* 3b. Excel 支出 → 網站 (2026-12-06) */}
+          <div className={`glass-card p-6 ${!connected ? 'opacity-50 pointer-events-none' : ''}`}>
+            <h2 className="font-bold mb-1">{zh ? '3b · Excel 手打支出 → 網站' : '3b · Typed-in Excel expenses → site'}</h2>
+            <p className="text-xs text-ink-soft mb-3">
+              {zh
+                ? '每 15 分鐘讀每間舖本月同上月 sheet 嘅 Expenses 區：冇 SPACO ID 嘅手打行會入支出管理（來源「Excel」），並喺 V 欄寫上 SPACO ID；之後你喺 Excel 改金額／日期／備註或者刪行，網站跟住改。同網站已有嘅同名同金額行（例如租金）會對上而唔會重複。單據行同網站入嘅行如果喺 Excel 唔見咗，只會提示，唔會刪。'
+                : 'Every 15 min the Expenses block of each branch\'s current and previous month sheet is read: hand-typed lines without a SPACO ID become expenses (source “Excel”) and get an ID in column V; later edits or deletions in Excel follow. A line matching an existing site row (rent …) is linked, not duplicated. Receipt / site rows missing in Excel are reported, never deleted.'}
+            </p>
+            <div className="flex gap-2 flex-wrap">
+              <button onClick={() => importExcel(true)} disabled={busy !== null || !Object.keys(cfg?.excelByBranch || {}).length} className={btn}>
+                {busy === 'import-preview' ? <Loader2 size={12} className="animate-spin" /> : <FileSpreadsheet size={12} />} {zh ? '預覽（唔會改嘢）' : 'Preview (no changes)'}
+              </button>
+              <button onClick={() => importExcel(false)} disabled={busy !== null || !Object.keys(cfg?.excelByBranch || {}).length} className={btn}>
+                {busy === 'import' ? <Loader2 size={12} className="animate-spin" /> : <RefreshCw size={12} />} {zh ? '立即讀入' : 'Import now'}
+              </button>
+            </div>
+            {importResult && <pre className="text-xs mt-3 whitespace-pre-wrap font-sans">{importResult.dryRun ? (zh ? '預覽：\n' : 'Preview:\n') : ''}{importResult.text}</pre>}
+          </div>
 
           {/* 4. Booking mirror (2026-11-28) */}
           <div className={`glass-card p-6 ${!connected ? 'opacity-50 pointer-events-none' : ''}`}>

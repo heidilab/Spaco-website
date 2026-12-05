@@ -502,7 +502,7 @@ export async function updateReceiptExpense(id: string, patch: ReceiptExpensePatc
   }
   await ref.set(update, { merge: true });
   const after = { ...before, ...update } as ExpenseRecord;
-  if (after.source === 'receipt') {
+  if (after.source === 'receipt' || after.source === 'excel') {
     const branches = await branchOptions();
     const excel = await syncExpenseToExcel(after, 'upsert', undefined, branches.find((b) => b.key === after.branchKey)?.zh);
     if (excel) { await ref.set({ excel }, { merge: true }); after.excel = excel; }
@@ -515,6 +515,7 @@ export async function deleteReceiptExpense(id: string): Promise<void> {
   const snap = await ref.get();
   if (!snap.exists) return;
   const row = { id, ...snap.data() } as ExpenseRecord;
+  if (row.source === 'excel') await syncExpenseToExcel(row, 'delete');
   if (row.source === 'receipt') {
     await syncExpenseToExcel(row, 'delete');
     if (row.receipt?.driveItemId) {

@@ -39,6 +39,10 @@
     {
       "path": "/api/cron/onedrive-booking-mirror",
       "schedule": "7,22,37,52 * * * *"
+    },
+    {
+      "path": "/api/cron/onedrive-excel-import",
+      "schedule": "11,26,41,56 * * * *"
     }
   ]
 }

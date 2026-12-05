@@ -975,7 +975,7 @@ export interface Article {
 
 // ============ Finance Phase 2: expenses ============
 
-export type ExpenseSource = 'manual' | 'recurring' | 'receipt';
+export type ExpenseSource = 'manual' | 'recurring' | 'receipt' | 'excel';
 
 export type ReceiptConfidence = 'high' | 'medium' | 'low';
 
@@ -1047,7 +1047,9 @@ export interface ExpenseRecord {
   reviewedAt?: unknown;
   /** Present on `source: 'receipt'` rows. */
   receipt?: ExpenseReceiptMeta;
-  /** Present once the row has been pushed to the OneDrive Excel. */
+  /** Present once the row has been pushed to the OneDrive Excel — or, for
+   *  `source: 'excel'` rows (a line Heidi typed in her month sheet that the
+   *  import picked up, 2026-12-06), where that line sits. */
   excel?: ExpenseExcelSync;
   createdBy: string;
   createdAt: unknown;
