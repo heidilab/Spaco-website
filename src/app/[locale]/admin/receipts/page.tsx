@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useLocale } from 'next-intl';
 import { useAuth } from '@/contexts/AuthContext';
 import { getAllBookings, getBooking, updateBookingStatus } from '@/lib/firestore';
@@ -20,6 +20,23 @@ export default function AdminReceiptsPage() {
   const [bookings, setBookings] = useState<BookingRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [viewingReceipt, setViewingReceipt] = useState<string | null>(null);
+  // Bookings with an approve / reject in flight. #aN5iJIbG (2026-12-05):
+  // six taps on 確認 within ~300 ms each re-read the booking BEFORE the
+  // first write landed, so the ±24h dedupe saw no payments and six
+  // identical HK$9,250 rows were appended (1 ms apart). One click per
+  // booking until its handler finishes; the button is disabled meanwhile.
+  const [busyIds, setBusyIds] = useState<Set<string>>(() => new Set());
+  const busyRef = useRef<Set<string>>(new Set());
+  const markBusy = (id: string): boolean => {
+    if (busyRef.current.has(id)) return false;
+    busyRef.current.add(id);
+    setBusyIds(new Set(busyRef.current));
+    return true;
+  };
+  const clearBusy = (id: string) => {
+    busyRef.current.delete(id);
+    setBusyIds(new Set(busyRef.current));
+  };
   const canAccess = hasPermission('bookings');
 
   useEffect(() => {
@@ -52,6 +69,15 @@ export default function AdminReceiptsPage() {
   };
 
   const handleApprove = async (bookingId: string) => {
+    if (!markBusy(bookingId)) return;
+    try {
+      await approveReceipt(bookingId);
+    } finally {
+      clearBusy(bookingId);
+    }
+  };
+
+  const approveReceipt = async (bookingId: string) => {
     // Re-read the booking — Heidi reported that approving a BALANCE
     // receipt left both balanceDue and payments[] untouched, so the
     // booking still showed "未付尾數" with no new audit row. Fix:
@@ -217,6 +243,15 @@ export default function AdminReceiptsPage() {
   };
 
   const handleReject = async (bookingId: string) => {
+    if (!markBusy(bookingId)) return;
+    try {
+      await rejectReceipt(bookingId);
+    } finally {
+      clearBusy(bookingId);
+    }
+  };
+
+  const rejectReceipt = async (bookingId: string) => {
     // Rejecting a receipt cancels the booking — irreversible, confirm
     // first + log who rejected (Heidi's 2026-05-23 spec).
     if (!confirm(
@@ -331,14 +366,16 @@ export default function AdminReceiptsPage() {
                       )}
                       <button
                         onClick={() => handleApprove(booking.id)}
-                        className="w-10 h-10 rounded-xl bg-green-50 text-green-600 flex items-center justify-center hover:bg-green-100 transition-colors"
+                        disabled={busyIds.has(booking.id)}
+                        className="w-10 h-10 rounded-xl bg-green-50 text-green-600 flex items-center justify-center hover:bg-green-100 transition-colors disabled:opacity-40 disabled:cursor-wait"
                         title={locale === 'zh' ? '確認' : 'Approve'}
                       >
                         <Check size={16} />
                       </button>
                       <button
                         onClick={() => handleReject(booking.id)}
-                        className="w-10 h-10 rounded-xl bg-red-50 text-red-600 flex items-center justify-center hover:bg-red-100 transition-colors"
+                        disabled={busyIds.has(booking.id)}
+                        className="w-10 h-10 rounded-xl bg-red-50 text-red-600 flex items-center justify-center hover:bg-red-100 transition-colors disabled:opacity-40 disabled:cursor-wait"
                         title={locale === 'zh' ? '拒絕' : 'Reject'}
                       >
                         <X size={16} />
