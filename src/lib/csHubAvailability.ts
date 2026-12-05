@@ -87,14 +87,20 @@ export function buildBusyIntervals(rows: BusyRow[], from: string, to: string): B
 /** Minutes-since-epoch span, used for set operations across venues. */
 interface Span { s: number; e: number }
 
+/** Wall-clock (HK) minute index of one of our own +08:00 ISO strings —
+ *  the same scale absMin() uses, so spans and dates can be compared. */
+function wallMin(iso: string): number {
+  return absMin(iso.slice(0, 10), Number(iso.slice(11, 13)) * 60 + Number(iso.slice(14, 16)));
+}
+
 function toSpan(i: BusyInterval): Span {
-  return { s: Math.round(Date.parse(i.start) / 60_000), e: Math.round(Date.parse(i.end) / 60_000) };
+  return { s: wallMin(i.start), e: wallMin(i.end) };
 }
 
 function fromSpan(sp: Span): BusyInterval {
   const iso = (m: number) => {
-    const d = new Date((m + 8 * 60) * 60_000);   // shift to HK wall clock, print as +08:00
-    return `${d.toISOString().slice(0, 16)}:00${HK_OFFSET}`;
+    const day = Math.floor(m / (24 * 60));
+    return hkIso(new Date(day * 86_400_000).toISOString().slice(0, 10), m - day * 24 * 60);
   };
   return { start: iso(sp.s), end: iso(sp.e) };
 }
@@ -122,4 +128,55 @@ export function intersectBusy(perVenue: BusyInterval[][]): BusyInterval[] {
     if (!acc.length) break;
   }
   return acc.map(fromSpan);
+}
+
+export const OPEN_FROM_MIN = 8 * 60;        // operations open 08:00
+export const LAST_START_MIN = 23 * 60 + 45; // last bookable start 23:45
+export const START_STEP_MIN = 15;
+export const MAX_HOURS = 14;
+export const CLEANING_BUFFER_MIN = 60;
+
+/** The gaps between busy intervals inside [from 00:00, to 24:00], HK time. */
+export function freeWindows(busy: BusyInterval[], from: string, to: string): BusyInterval[] {
+  const lo = absMin(from, 0);
+  const hi = absMin(to, 24 * 60);
+  const out: Span[] = [];
+  let cursor = lo;
+  for (const sp of busy.map(toSpan).sort((a, b) => a.s - b.s)) {
+    if (sp.s > cursor) out.push({ s: cursor, e: Math.min(sp.s, hi) });
+    cursor = Math.max(cursor, sp.e);
+    if (cursor >= hi) break;
+  }
+  if (cursor < hi) out.push({ s: cursor, e: hi });
+  return out.map(fromSpan);
+}
+
+/**
+ * Start times a customer could pick on `date` — the website's rule:
+ * 08:00 → 23:45 every 15 min, and the booking's own window
+ * (minHours + the 60-min cleaning buffer it creates) must be free.
+ * A window may run past midnight (overnight bookings are allowed).
+ */
+export function bookableStarts(busy: BusyInterval[], date: string, minHours: number): string[] {
+  const spans = busy.map(toSpan);
+  const need = Math.max(1, minHours) * 60 + CLEANING_BUFFER_MIN;
+  const out: string[] = [];
+  for (let m = OPEN_FROM_MIN; m <= LAST_START_MIN; m += START_STEP_MIN) {
+    const s = absMin(date, m);
+    const e = s + need;
+    if (spans.some((sp) => s < sp.e && sp.s < e)) continue;
+    out.push(`${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`);
+  }
+  return out;
+}
+
+/** Every YYYY-MM-DD from `from` to `to` inclusive. */
+export function eachDate(from: string, to: string): string[] {
+  const out: string[] = [];
+  const d = new Date(`${from}T00:00:00Z`);
+  for (let i = 0; i <= daysBetween(from, to); i++) {
+    out.push(d.toISOString().slice(0, 10));
+    d.setUTCDate(d.getUTCDate() + 1);
+  }
+  return out;
 }

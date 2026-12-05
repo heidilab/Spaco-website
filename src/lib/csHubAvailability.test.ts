@@ -67,3 +67,32 @@ describe('intersectBusy', () => {
     expect(intersectBusy([])).toEqual([]);
   });
 });
+
+describe('freeWindows / bookableStarts', () => {
+  const busy = [
+    { start: '2026-12-08T10:00:00+08:00', end: '2026-12-08T15:00:00+08:00' },
+    { start: '2026-12-08T20:00:00+08:00', end: '2026-12-09T03:00:00+08:00' },
+  ];
+  it('lists the gaps across the whole range, including across midnight', async () => {
+    const { freeWindows } = await import('./csHubAvailability');
+    expect(freeWindows(busy, '2026-12-08', '2026-12-09')).toEqual([
+      { start: '2026-12-08T00:00:00+08:00', end: '2026-12-08T10:00:00+08:00' },
+      { start: '2026-12-08T15:00:00+08:00', end: '2026-12-08T20:00:00+08:00' },
+      { start: '2026-12-09T03:00:00+08:00', end: '2026-12-10T00:00:00+08:00' },
+    ]);
+  });
+  it('offers only starts whose booking + cleaning buffer fit (5h min)', async () => {
+    const { bookableStarts } = await import('./csHubAvailability');
+    const starts = bookableStarts(busy, '2026-12-08', 5);
+    // 08:00 needs 08:00–14:00 free → blocked by 10:00; 15:00 needs 15:00–21:00 → blocked by 20:00.
+    expect(starts).toEqual([]);
+    const starts9 = bookableStarts(busy, '2026-12-09', 5);
+    expect(starts9[0]).toBe('08:00');                      // 03:00 onwards is free
+    expect(starts9[starts9.length - 1]).toBe('23:45');     // overnight into 12-10 allowed
+  });
+  it('a 4h minimum fits 15:00 on 12-08 (15:00–20:00 incl. buffer)', async () => {
+    const { bookableStarts, eachDate } = await import('./csHubAvailability');
+    expect(bookableStarts(busy, '2026-12-08', 4)).toEqual(['15:00']);
+    expect(eachDate('2026-12-30', '2027-01-01')).toEqual(['2026-12-30', '2026-12-31', '2027-01-01']);
+  });
+});
