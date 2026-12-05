@@ -18,7 +18,7 @@ import { findMonthSheet, parseRangeAddress } from './receiptExtract';
 import {
   detectBookingLayout, planBookingMirror, toMirrorBooking, type MirrorBooking, type MirrorOp, type MirrorPlan,
 } from './bookingMirror';
-import { salesCategoryBreakdown, countsForFinance, branchKey as branchKeyOf } from './finance';
+import { monthCloseSales, countsForFinance, branchKey as branchKeyOf } from './finance';
 import { bookingTransactions } from './salesRecord';
 import { commissionForBooking, adminDiscountAmount } from './bookingMoney';
 import { reconcileKpayFees, kpayFeeOf } from './kpayReconcile';
@@ -115,7 +115,11 @@ async function buildDerivers(bookings: BookingRecord[]): Promise<Derivers> {
   };
   return {
     toMirror: (b) => toMirrorBooking(b, {
-      cats: (() => { const c = salesCategoryBreakdown(b); return { rent: c.rent, bbq: c.bbqHotpot, shisha: c.shisha, cater: c.cater, drinks: c.drinks, extPenalty: c.extPenalty }; })(),
+      // The same maths as the 月結 page row (monthCloseSales): whatever the
+      // five columns do not explain (自訂項目 without a column, 補差額…)
+      // rides in 加時/罰款, so Excel and 月結 can never disagree.
+      cats: (() => { const c = monthCloseSales(b); return { rent: c.rent, bbq: c.bbqHotpot, shisha: c.shisha, cater: c.cater, drinks: c.drinks, extPenalty: c.extPenalty }; })(),
+      pointsPromo: monthCloseSales(b).pointsPromo,
       txs: bookingTransactions(b),
       commission: commissionForBooking(b, ctx.commissionRule(b.marketingChannel)),
       adminDiscount: adminDiscountAmount(b),

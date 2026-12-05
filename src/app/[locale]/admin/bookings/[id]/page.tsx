@@ -21,6 +21,7 @@ import { BookingRecord, UserProfile, MarketingChannel, MARKETING_CHANNEL_LABELS 
 import { venues as staticVenues } from '@/lib/venues';
 import { loadAllVenues, venuesSnapshot } from '@/lib/venueRegistry';
 import type { AddOnOptions, Venue } from '@/types';
+import { CUSTOM_ITEM_CATEGORIES, guessCustomItemCategory, isCustomItemCategory, type CustomItemCategory } from '@/lib/customItemCategory';
 import { getHoliday } from '@/lib/hkHolidays';
 import { getPackageBySlug } from '@/lib/packages';
 import { usePackages } from '@/lib/packageRegistryClient';
@@ -202,7 +203,7 @@ export default function AdminBookingDetailPage() {
   // hold multiple in parallel. Customers never see these (they're not
   // in the public catalog) — admin uses them for ad-hoc charges like
   // 「4位代燒員」 or 「額外清潔費」 that aren't pre-defined.
-  const [customAddOns, setCustomAddOns] = useState<Array<{ id: string; name: string; price: number }>>([]);
+  const [customAddOns, setCustomAddOns] = useState<Array<{ id: string; name: string; price: number; category: CustomItemCategory }>>([]);
   // Shisha sub-options (pipes / per-head flavors / staff setup). Filling
   // these in is what Heidi was missing on admin-issued links — admin
   // can leave flavors blank when creating and finalise here after the
@@ -342,13 +343,14 @@ export default function AdminBookingDetailPage() {
         // reflects what the customer originally booked.
         const initialQty: Record<string, number> = {};
         const initialPax: Record<string, string> = {};
-        const initialCustom: Array<{ id: string; name: string; price: number }> = [];
+        const initialCustom: Array<{ id: string; name: string; price: number; category: CustomItemCategory }> = [];
         for (const a of b.addOns || []) {
           if (a.id.startsWith('custom-')) {
             initialCustom.push({
               id: a.id,
               name: a.options?.customName || '',
               price: Math.max(0, a.options?.customPrice ?? 0),
+              category: isCustomItemCategory(a.options?.customCategory) ? a.options.customCategory : guessCustomItemCategory(a.options?.customName || ''),
             });
           } else {
             initialQty[a.id] = a.quantity;
@@ -458,7 +460,7 @@ export default function AdminBookingDetailPage() {
         .map((c) => ({
           id: c.id,
           quantity: 1,
-          options: { customName: c.name.trim(), customPrice: Math.max(0, Math.floor(c.price)) },
+          options: { customName: c.name.trim(), customPrice: Math.max(0, Math.floor(c.price)), customCategory: c.category },
         })),
     ];
     // Derive hours + isWeekend from the EDITED date/time (not the stored
@@ -569,11 +571,11 @@ export default function AdminBookingDetailPage() {
   const storedCustomLine = (b: BookingRecord) =>
     (b.addOns || [])
       .filter((a) => a.id.startsWith('custom-'))
-      .map((a) => `${a.id}|${a.options?.customName || ''}|${a.options?.customPrice ?? 0}`)
+      .map((a) => `${a.id}|${a.options?.customName || ''}|${a.options?.customPrice ?? 0}|${a.options?.customCategory || ''}`)
       .sort()
       .join('\n');
   const liveCustomLine = customAddOns
-    .map((c) => `${c.id}|${c.name}|${c.price}`)
+    .map((c) => `${c.id}|${c.name}|${c.price}|${c.category}`)
     .sort()
     .join('\n');
   const customDirty = liveCustomLine !== storedCustomLine(booking);
@@ -730,6 +732,7 @@ export default function AdminBookingDetailPage() {
                 options: {
                   customName: c.name.trim(),
                   customPrice: Math.max(0, Math.floor(c.price)),
+                  customCategory: c.category,
                 },
               })),
           ], hotpotSoups, hotpotEquiv)
@@ -1751,7 +1754,7 @@ export default function AdminBookingDetailPage() {
                       type="button"
                       onClick={() => {
                         const newId = `custom-${Date.now()}-${customAddOns.length}`;
-                        setCustomAddOns((prev) => [...prev, { id: newId, name: '', price: 0 }]);
+                        setCustomAddOns((prev) => [...prev, { id: newId, name: '', price: 0, category: 'other' }]);
                       }}
                       className="inline-flex items-center gap-1 px-2 py-1 rounded-pill bg-accent/10 text-accent text-[11px] font-semibold hover:bg-accent/20"
                     >
@@ -1768,18 +1771,34 @@ export default function AdminBookingDetailPage() {
                   ) : (
                     <div className="space-y-2">
                       {customAddOns.map((c, idx) => (
-                        <div key={c.id} className="grid grid-cols-[1fr,110px,48px,32px] gap-2 items-center">
+                        <div key={c.id} className="grid grid-cols-[1fr,150px,110px,48px,32px] gap-2 items-center">
                           <input
                             type="text"
                             value={c.name}
                             onChange={(e) => {
                               const next = [...customAddOns];
-                              next[idx] = { ...next[idx], name: e.target.value };
+                              // Re-guess the column from the name until staff pick one by hand.
+                              const guessed = guessCustomItemCategory(c.name) === c.category ? guessCustomItemCategory(e.target.value) : c.category;
+                              next[idx] = { ...next[idx], name: e.target.value, category: guessed };
                               setCustomAddOns(next);
                             }}
                             placeholder={locale === 'zh' ? '項目名稱（例：4位代燒員）' : 'Item name (e.g. 4 BBQ chefs)'}
                             className="px-2 py-1.5 rounded-lg border border-charcoal/15 text-xs bg-white"
                           />
+                          {/* Which Sales column this money belongs to on 月結 / her Excel
+                           *  (Heidi 2026-12-05: a BBQ 補差額 must count as BBQ). */}
+                          <select
+                            value={c.category}
+                            onChange={(e) => {
+                              const next = [...customAddOns];
+                              next[idx] = { ...next[idx], category: e.target.value as CustomItemCategory };
+                              setCustomAddOns(next);
+                            }}
+                            title={locale === 'zh' ? '計入邊一欄（月結／Excel）' : 'Which sales column (month close / Excel)'}
+                            className="px-2 py-1.5 rounded-lg border border-charcoal/15 text-xs bg-white"
+                          >
+                            {CUSTOM_ITEM_CATEGORIES.map((o) => <option key={o.key} value={o.key}>{locale === 'zh' ? o.zh : o.en}</option>)}
+                          </select>
                           <input
                             type="number"
                             min={0}
@@ -2043,7 +2062,7 @@ export default function AdminBookingDetailPage() {
                       .map((c) => ({
                         id: c.id,
                         quantity: 1,
-                        options: { customName: c.name.trim(), customPrice: Math.max(0, Math.floor(c.price)) },
+                        options: { customName: c.name.trim(), customPrice: Math.max(0, Math.floor(c.price)), customCategory: c.category },
                       })),
                   ];
                   const liveVenue = venues.find((v) => v.id === venueId);

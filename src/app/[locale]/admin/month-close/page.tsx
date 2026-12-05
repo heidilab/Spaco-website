@@ -30,7 +30,7 @@ import { bookingTransactions } from '@/lib/salesRecord';
 import { channelDisplayLabel, getChannelRegistry, excelChannelColumns, channelIdLabel, type ChannelDef } from '@/lib/marketingChannels';
 import { loadAllVenues } from '@/lib/venueRegistry';
 import { settlementCashTiming } from '@/lib/settlementDebt';
-import { listExpenses, getFinanceConfig, saveFinanceConfig, type FinanceConfig } from '@/lib/expenses';
+import { listExpenses, listTemplates, seedRecurring, getFinanceConfig, saveFinanceConfig, type FinanceConfig } from '@/lib/expenses';
 import { getBonusConfig } from '@/lib/bonus';
 import { salesSalaryForMonth, salesSalaryLabel, type SalesSalary } from '@/lib/salesSalary';
 import { commissionForBooking, splitAmounts, adminDiscountAmount } from '@/lib/bookingMoney';
@@ -209,6 +209,14 @@ export default function MonthClosePage() {
       setMc(close);
       setBonusCfg(await getBonusConfig());
       setSplits(close?.splits?.length ? close.splits : (cfg.profitSplits[branch] || []));
+      // The month being closed gets its recurring costs (租金、管理費…)
+      // seeded first, exactly as 支出管理 does on open — otherwise a month
+      // nobody opened there shows only receipts in 固定/雜項 (灣仔 NOV-2026
+      // read $734 while rent alone is $12,800; Heidi 2026-12-05).
+      try {
+        const [tpl, cur] = await Promise.all([listTemplates(branch), listExpenses(branch, month)]);
+        if (user) await seedRecurring(branch, month, tpl, cur, user.uid);
+      } catch { /* read-only roles or no templates: nothing to seed */ }
       // FY stored expenses + closes (for the Master table and export).
       const expEntries = await Promise.all(months.map(async (m) => {
         try { return [m, await listExpenses(branch, m)] as const; }

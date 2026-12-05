@@ -153,6 +153,35 @@ describe('planBookingMirror', () => {
     expect(plan.ops.some((o) => 'range' in o && /7:/.test(o.range) || ('address' in o && o.address.includes('7')))).toBe(false);
   });
 
+  it('takes over a hand-typed line whose start time is near the site booking (灣仔 11-15: 18:15 typed, 18:00 on the site)', () => {
+    const g = grid({
+      ...HEADER,
+      6: { v: { A: d('2026-11-15'), B: '18:15-22:15', C: 11, D: 2200, M: d('2026-10-05'), N: 'FPS', O: 3475, P: 3475, S: 'reubird' }, f: { L: '=SUM(D6:K6)' } },
+      ...blankBand(7, 30), ...TAIL(33),
+    }, 35);
+    const layout = detectBookingLayout(g.values, g.origin)!;
+    const plan = planBookingMirror({ ...g, layout, bookings: [bk({ id: 'B1', date: '2026-11-15', startTime: '18:00' })] });
+    expect(plan.unmatchedHand).toEqual([]);
+    expect(plan.placed).toEqual([{ id: 'B1', row: 6, span: 1, changed: true }]);
+    expect((ofKind(plan.ops, 'write') as Extract<MirrorOp, { op: 'write' }>[]).map((w) => w.address)).toEqual(['A6:V6']);
+  });
+
+  it('leaves near-time hand lines alone when the match is ambiguous (two hand lines or two bookings that day)', () => {
+    const g = grid({
+      ...HEADER,
+      6: { v: { A: d('2026-11-15'), B: '18:15-22:15', C: 11, D: 2200 }, f: { L: '=SUM(D6:K6)' } },
+      7: { v: { A: d('2026-11-15'), B: '19:00-23:00', C: 4, D: 1000 }, f: { L: '=SUM(D7:K7)' } },
+      ...blankBand(8, 30), ...TAIL(33),
+    }, 35);
+    const layout = detectBookingLayout(g.values, g.origin)!;
+    const plan = planBookingMirror({ ...g, layout, bookings: [bk({ id: 'B1', date: '2026-11-15', startTime: '18:00' })] });
+    expect(plan.unmatchedHand.map((h) => h.row)).toEqual([6, 7]);
+    expect(plan.placed).toEqual([{ id: 'B1', row: 8, span: 1, changed: true }]);
+    // A hand line hours away is never a match.
+    const far = planBookingMirror({ ...g, layout, bookings: [bk({ id: 'B9', date: '2026-11-15', startTime: '12:00' })] });
+    expect(far.unmatchedHand.map((h) => h.row)).toEqual([6, 7]);
+  });
+
   it('is a no-op when the sheet already shows the bookings', () => {
     const g = fresh();
     const layout = detectBookingLayout(g.values, g.origin)!;

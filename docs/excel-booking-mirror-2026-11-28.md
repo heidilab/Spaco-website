@@ -40,8 +40,17 @@ one DR line, S, T, U), like hers.
 - Lines carrying a booking id are the site's: rewritten in place, cleared
   (Total formula restored) when the booking leaves the month.
 - A hand-typed booking line (Time filled, no id) with the same date and
-  start time as a site booking is **taken over**. Any other hand-typed
-  line is never touched and is reported (「手打對唔上 N 行」).
+  start time as a site booking is **taken over**. Since 2026-12-05 a
+  hand-typed line on the same date whose start time is within 2 hours
+  is taken over too, when it is the only candidate both ways (灣仔
+  11-15 was typed 18:15 while the site said 18:00 and ended up twice).
+  Any other hand-typed line is never touched and is reported
+  (「手打對唔上 N 行」).
+- Sales cells come from `monthCloseSales` — the same maths as the 月結
+  page row — so a 自訂項目 (free-form custom item) lands in the column
+  staff picked for it on the booking (`options.customCategory`, default
+  guessed from its name), and anything else the five columns do not
+  explain rides in 加時/罰款 instead of vanishing (2026-12-05).
 - Receipt / expense lines (Vendor filled, no Time), fixed costs, the
   Total lines and the Profit / split formulas are never touched.
 - Layout is top-down in date order. When the band is full, rows are

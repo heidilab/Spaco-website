@@ -8,6 +8,7 @@ import { useAuth } from '@/contexts/AuthContext';
 import { venues as staticVenues, getVenueBySlug } from '@/lib/venues';
 import { loadAllVenues, venuesSnapshot } from '@/lib/venueRegistry';
 import type { Venue, PeakDayConfig } from '@/types';
+import { CUSTOM_ITEM_CATEGORIES, guessCustomItemCategory, type CustomItemCategory } from '@/lib/customItemCategory';
 import { getPeakDay } from '@/lib/peakDays';
 import { resolvePeakRule } from '@/lib/peakDayRules';
 import {
@@ -105,7 +106,7 @@ export default function AdminNewBookingPage() {
   // booking-edit page; entries get a `custom-<timestamp>` id and the
   // customName + customPrice live on options. Customers never see
   // these — staff use them for ad-hoc charges like 「4位代燒員」.
-  const [customAddOns, setCustomAddOns] = useState<Array<{ id: string; name: string; price: number }>>([]);
+  const [customAddOns, setCustomAddOns] = useState<Array<{ id: string; name: string; price: number; category: CustomItemCategory }>>([]);
   const [hasBYOFood, setHasBYOFood] = useState<boolean>(false);
   // Optional admin override for security deposit — when CS evaluates a
   // customer as higher-risk and wants to lift the deposit above the
@@ -315,7 +316,7 @@ export default function AdminNewBookingPage() {
       .map((c) => ({
         id: c.id,
         quantity: 1,
-        options: { customName: c.name.trim(), customPrice: Math.max(0, Math.floor(c.price)) },
+        options: { customName: c.name.trim(), customPrice: Math.max(0, Math.floor(c.price)), customCategory: c.category },
       })),
   ], hotpotSoups, adultEquiv);
   // Pots to pick soups for (0 = no hotpot package ticked), and which
@@ -1580,7 +1581,7 @@ export default function AdminNewBookingPage() {
                   type="button"
                   onClick={() => {
                     const newId = `custom-${Date.now()}-${customAddOns.length}`;
-                    setCustomAddOns((prev) => [...prev, { id: newId, name: '', price: 0 }]);
+                    setCustomAddOns((prev) => [...prev, { id: newId, name: '', price: 0, category: 'other' }]);
                   }}
                   className="inline-flex items-center gap-1 px-2 py-1 rounded-pill bg-accent/10 text-accent text-[11px] font-semibold hover:bg-accent/20"
                 >
@@ -1597,18 +1598,31 @@ export default function AdminNewBookingPage() {
               ) : (
                 <div className="space-y-2">
                   {customAddOns.map((c, idx) => (
-                    <div key={c.id} className="grid grid-cols-[1fr,110px,48px,32px] gap-2 items-center">
+                    <div key={c.id} className="grid grid-cols-[1fr,150px,110px,48px,32px] gap-2 items-center">
                       <input
                         type="text"
                         value={c.name}
                         onChange={(e) => {
                           const next = [...customAddOns];
-                          next[idx] = { ...next[idx], name: e.target.value };
+                          const guessed = guessCustomItemCategory(c.name) === c.category ? guessCustomItemCategory(e.target.value) : c.category;
+                          next[idx] = { ...next[idx], name: e.target.value, category: guessed };
                           setCustomAddOns(next);
                         }}
                         placeholder={locale === 'zh' ? '項目名稱（例：4位代燒員）' : 'Item name'}
                         className="px-2 py-1.5 rounded-lg border border-charcoal/15 text-xs bg-white"
                       />
+                      <select
+                        value={c.category}
+                        onChange={(e) => {
+                          const next = [...customAddOns];
+                          next[idx] = { ...next[idx], category: e.target.value as CustomItemCategory };
+                          setCustomAddOns(next);
+                        }}
+                        title={locale === 'zh' ? '計入邊一欄（月結／Excel）' : 'Which sales column (month close / Excel)'}
+                        className="px-2 py-1.5 rounded-lg border border-charcoal/15 text-xs bg-white"
+                      >
+                        {CUSTOM_ITEM_CATEGORIES.map((o) => <option key={o.key} value={o.key}>{locale === 'zh' ? o.zh : o.en}</option>)}
+                      </select>
                       <input
                         type="number"
                         min={0}

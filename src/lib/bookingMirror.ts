@@ -335,6 +335,15 @@ export interface PlanInput {
   lastCol?: string;
 }
 
+/** How far a hand-typed start time may sit from the site's and still be
+ *  the same booking (18:15 vs 18:00; a party moved by an hour). */
+export const TAKEOVER_WINDOW_MIN = 120;
+
+function minutesOfDay(hhmm: string): number | null {
+  const m = /^(\d{1,2}):(\d{2})$/.exec(hhmm || '');
+  return m ? +m[1] * 60 + +m[2] : null;
+}
+
 export function planBookingMirror(input: PlanInput): MirrorPlan {
   const { values, formulas, origin, layout } = input;
   const lastCol = input.lastCol || layout.id;
@@ -359,16 +368,38 @@ export function planBookingMirror(input: PlanInput): MirrorPlan {
   for (const r of band.rows) {
     if (r.kind === 'owned' && r.id && byId.has(r.id) && !current.has(r.id)) { current.set(r.id, { row: r.row, span: r.span || 1 }); unmatched.delete(r.id); }
   }
+  // Pass 1: exact date + start time. Pass 2: same date, start within
+  // TAKEOVER_WINDOW_MIN and no other candidate either way — the booking's
+  // time was changed on the site (or she typed 18:15 for an 18:00 start),
+  // and a second line for the same party is the one thing she never wants
+  // (Heidi 2026-12-05, 灣仔 11-15 shown twice).
+  const handRows = band.rows.filter((r) => r.kind === 'hand');
+  const handTaken = new Set<number>();
+  for (const r of handRows) {
+    const start = (r.time || '').slice(0, 5);
+    const hit = bookings.find((b) => unmatched.has(b.id) && r.dateSerial !== null && r.dateSerial !== undefined
+      && excelDateSerial(b.date) === r.dateSerial && (start === b.startTime || (r.time || '').startsWith(b.startTime)));
+    if (hit) { current.set(hit.id, { row: r.row, span: r.span || 1 }); unmatched.delete(hit.id); handTaken.add(r.row); }
+  }
+  for (const r of handRows) {
+    if (handTaken.has(r.row) || r.dateSerial === null || r.dateSerial === undefined) continue;
+    const start = minutesOfDay((r.time || '').slice(0, 5));
+    const sameDay = bookings.filter((b) => unmatched.has(b.id) && excelDateSerial(b.date) === r.dateSerial);
+    const near = start === null ? [] : sameDay.filter((b) => {
+      const m = minutesOfDay(b.startTime); return m !== null && Math.abs(m - start) <= TAKEOVER_WINDOW_MIN;
+    });
+    if (near.length === 1) {
+      const b = near[0];
+      const rivals = handRows.filter((h) => h !== r && !handTaken.has(h.row) && h.dateSerial === r.dateSerial
+        && (() => { const m = minutesOfDay((h.time || '').slice(0, 5)); const bm = minutesOfDay(b.startTime); return m !== null && bm !== null && Math.abs(m - bm) <= TAKEOVER_WINDOW_MIN; })());
+      if (rivals.length === 0) { current.set(b.id, { row: r.row, span: r.span || 1 }); unmatched.delete(b.id); handTaken.add(r.row); }
+    }
+  }
   for (const r of band.rows) {
     if (r.kind === 'hand') {
-      const start = (r.time || '').slice(0, 5);
-      const hit = bookings.find((b) => unmatched.has(b.id) && r.dateSerial !== null && r.dateSerial !== undefined
-        && excelDateSerial(b.date) === r.dateSerial && (start === b.startTime || (r.time || '').startsWith(b.startTime)));
-      if (hit) { current.set(hit.id, { row: r.row, span: r.span || 1 }); unmatched.delete(hit.id); }
-      else {
-        unmatchedHand.push({ row: r.row, date: r.dateSerial != null ? serialToYmd(r.dateSerial) : null, time: r.time || '' });
-        for (let k = 0; k < (r.span || 1); k++) obstacles.add(r.row + k);
-      }
+      if (handTaken.has(r.row)) continue;
+      unmatchedHand.push({ row: r.row, date: r.dateSerial != null ? serialToYmd(r.dateSerial) : null, time: r.time || '' });
+      for (let k = 0; k < (r.span || 1); k++) obstacles.add(r.row + k);
     } else if (r.kind === 'expense' || r.kind === 'other') obstacles.add(r.row);
   }
   const bandStart = layout.headerRow + 1;
@@ -525,6 +556,9 @@ export function toMirrorBooking(
     cats: MirrorBooking['cats'];
     txs: Array<{ date: string; method: string; amount: number; surcharge: number; note?: string }>;
     commission: number; adminDiscount: number;
+    /** 會員積分優惠 as 月結 computes it (negative; free-drinks promo folded
+     *  into Drinks). When given, the Excel line equals the 月結 row. */
+    pointsPromo?: number;
   },
   ctx: MirrorContext,
 ): MirrorBooking {
@@ -548,7 +582,7 @@ export function toMirrorBooking(
     id: b.id, date: b.date, startTime: b.startTime, time: `${b.startTime}-${b.endTime}`,
     ppl: Math.round(pplEquiv * 10) / 10,
     cats: derived.cats,
-    memberDiscount: -((b.promoDiscount || 0) + (b.pointsDiscount || 0)),
+    memberDiscount: derived.pointsPromo ?? -((b.promoDiscount || 0) + (b.pointsDiscount || 0)),
     cardFee: Math.round(derived.txs.reduce((s, t) => s + (t.surcharge || 0), 0) * 100) / 100,
     // Amount column = money that actually arrived, surcharge included —
     // the figure she reconciles against the bank / KPay statement. The

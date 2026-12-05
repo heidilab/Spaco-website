@@ -227,7 +227,7 @@ function isFutureDate(dateStr: string): boolean {
  * and the Phase 3 month-close page so the two can never disagree.
  */
 export function salesCategoryBreakdown(b: BookingRecord) {
-  const rent = b.pricing.baseCharge || 0;
+  let rent = b.pricing.baseCharge || 0;
   let shisha = addOnRevenueForBooking(b, 'shisha');
   let bbqHotpot = addOnRevenueForBooking(b, 'bbq-standard')
     + addOnRevenueForBooking(b, 'bbq-premium')
@@ -240,11 +240,16 @@ export function salesCategoryBreakdown(b: BookingRecord) {
   // 附加服務管理 custom add-ons land in the column staff chose for them
   // (the current setting, else the one stamped when it was sold);
   // `other` rides in 加時/罰款 with everything outside the five columns.
+  // 自訂項目 (admin free-form `custom-…`, e.g. 「BBQ package補差額」) go to
+  // the column staff picked on the booking (options.customCategory);
+  // without one they stay in `other` → 加時/罰款 (Heidi 2026-12-05).
   for (const a of b.addOns || []) {
-    if (!isCustomAddOnId(a.id)) continue;
-    const category = customAddOnSetting(a.id)?.category ?? a.options?.customCategory;
+    const free = a.id.startsWith('custom-');
+    if (!free && !isCustomAddOnId(a.id)) continue;
+    const category = free ? a.options?.customCategory : (customAddOnSetting(a.id)?.category ?? a.options?.customCategory);
     const cost = addOnRevenueForBooking(b, a.id);
-    if (category === 'bbqHotpot') bbqHotpot += cost;
+    if (category === 'rent') rent += cost;
+    else if (category === 'bbqHotpot') bbqHotpot += cost;
     else if (category === 'shisha') shisha += cost;
     else if (category === 'cater') cater += cost;
     else if (category === 'drinks') drinks += cost;
