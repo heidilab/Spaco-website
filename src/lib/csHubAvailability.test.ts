@@ -47,3 +47,23 @@ describe('csHubAvailability', () => {
     expect(daysBetween('2026-12-08', '2026-12-14')).toBe(6);
   });
 });
+
+describe('intersectBusy', () => {
+  const a = [{ start: '2026-12-08T10:00:00+08:00', end: '2026-12-08T15:00:00+08:00' }];
+  const b = [
+    { start: '2026-12-08T09:00:00+08:00', end: '2026-12-08T11:00:00+08:00' },
+    { start: '2026-12-08T14:00:00+08:00', end: '2026-12-08T18:00:00+08:00' },
+  ];
+  it('keeps only the times every venue is busy', async () => {
+    const { intersectBusy } = await import('./csHubAvailability');
+    expect(intersectBusy([a, b])).toEqual([
+      { start: '2026-12-08T10:00:00+08:00', end: '2026-12-08T11:00:00+08:00' },
+      { start: '2026-12-08T14:00:00+08:00', end: '2026-12-08T15:00:00+08:00' },
+    ]);
+  });
+  it('is empty when one venue is free all along, or when there are no venues', async () => {
+    const { intersectBusy } = await import('./csHubAvailability');
+    expect(intersectBusy([a, b, []])).toEqual([]);
+    expect(intersectBusy([])).toEqual([]);
+  });
+});

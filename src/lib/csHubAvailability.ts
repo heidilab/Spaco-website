@@ -83,3 +83,43 @@ export function buildBusyIntervals(rows: BusyRow[], from: string, to: string): B
     end: hkIso(epochDate(e), e - Math.floor(e / (24 * 60)) * 24 * 60),
   }));
 }
+
+/** Minutes-since-epoch span, used for set operations across venues. */
+interface Span { s: number; e: number }
+
+function toSpan(i: BusyInterval): Span {
+  return { s: Math.round(Date.parse(i.start) / 60_000), e: Math.round(Date.parse(i.end) / 60_000) };
+}
+
+function fromSpan(sp: Span): BusyInterval {
+  const iso = (m: number) => {
+    const d = new Date((m + 8 * 60) * 60_000);   // shift to HK wall clock, print as +08:00
+    return `${d.toISOString().slice(0, 16)}:00${HK_OFFSET}`;
+  };
+  return { start: iso(sp.s), end: iso(sp.e) };
+}
+
+/**
+ * Times when EVERY venue is busy — the company-wide "fully booked"
+ * intervals for a CS Hub source that has no venue dimension. Each
+ * venue's list must already be merged and sorted (buildBusyIntervals).
+ * No venues → nothing is ever fully booked.
+ */
+export function intersectBusy(perVenue: BusyInterval[][]): BusyInterval[] {
+  if (perVenue.length === 0) return [];
+  let acc: Span[] = perVenue[0].map(toSpan);
+  for (const list of perVenue.slice(1)) {
+    const other = list.map(toSpan);
+    const next: Span[] = [];
+    let i = 0, j = 0;
+    while (i < acc.length && j < other.length) {
+      const s = Math.max(acc[i].s, other[j].s);
+      const e = Math.min(acc[i].e, other[j].e);
+      if (e > s) next.push({ s, e });
+      if (acc[i].e < other[j].e) i++; else j++;
+    }
+    acc = next;
+    if (!acc.length) break;
+  }
+  return acc.map(fromSpan);
+}
