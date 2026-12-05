@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useLocale } from 'next-intl';
 import { useAuth } from '@/contexts/AuthContext';
-import { getAllBookings, getBooking, updateBookingStatus } from '@/lib/firestore';
+import { getAllBookings, getBooking } from '@/lib/firestore';
 import { doc, updateDoc, arrayUnion, serverTimestamp, deleteField } from 'firebase/firestore';
 import { db } from '@/lib/firebase';
 import { cancelBooking, setBookingStatus, effectsSummary } from '@/lib/cancelBooking';
@@ -183,8 +183,15 @@ export default function AdminReceiptsPage() {
         else if ((ts as { seconds?: number })?.seconds) pMs = ((ts as { seconds: number }).seconds) * 1000;
         return Math.abs(nowMs - pMs) < ONE_DAY;
       });
+      // Money only here. The status flip is left to setBookingStatus
+      // below: since 978f8cd (2026-11-14) the confirmation effects
+      // (customer email, passcode, staff + supplier notices) run on the
+      // server only when the booking BECOMES confirmed, and writing
+      // status='confirmed' first made the server see a booking that was
+      // already confirmed — #aN5iJIbG / #LW2j3W3l (2026-12-05) have
+      // statusEffects {gcal, rewards, slots} and no finalize.* keys, so
+      // FPS customers got no confirmation email for three weeks.
       const update: Record<string, unknown> = {
-        status: 'confirmed',
         paymentVerifiedAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
         // Clear the 30-minute slot hold now that money is credited. The
@@ -219,9 +226,9 @@ export default function AdminReceiptsPage() {
       }
       await updateDoc(doc(db, 'bookings', bookingId), update);
     } else {
-      // No amount to record (rare — corrupt booking). Just flip status.
-      await updateBookingStatus(bookingId, 'confirmed');
-      await updateDoc(doc(db, 'bookings', bookingId), { pendingExpiresAt: deleteField() });
+      // No amount to record (rare — corrupt booking). The status flip
+      // (and the slot-hold release) happens in setBookingStatus below.
+      await updateDoc(doc(db, 'bookings', bookingId), { paymentVerifiedAt: serverTimestamp(), pendingExpiresAt: deleteField() });
     }
 
     // Everything a confirmed booking needs, once, on the server
