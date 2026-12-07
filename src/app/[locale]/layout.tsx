@@ -13,6 +13,7 @@ import JsonLd from '@/components/seo/JsonLd';
 import { buildOrganizationLd, type OrganizationBranch } from '@/lib/jsonLd';
 import { groupBranches } from '@/lib/branchGrouping';
 import { buildMetadata } from '@/lib/seo';
+import ChatwootWidget from '@/components/ChatwootWidget';
 
 export function generateStaticParams() {
   return routing.locales.map((locale) => ({ locale }));
@@ -157,6 +158,8 @@ export default async function LocaleLayout({
             <Footer />
           </AuthProvider>
         </NextIntlClientProvider>
+        {/* Chatwoot chat bot — last thing in <body> on every page. */}
+        <ChatwootWidget />
       </body>
     </html>
   );

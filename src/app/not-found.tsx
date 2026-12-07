@@ -1,3 +1,5 @@
+import ChatwootWidget from '@/components/ChatwootWidget';
+
 // A path outside /zh and /en that nothing serves. The root layout renders
 // no <html>, so this page provides its own shell.
 export default function RootNotFound() {
@@ -10,6 +12,7 @@ export default function RootNotFound() {
           <p style={{ opacity: 0.7, margin: '0 0 24px' }}>呢個網址唔存在。This address does not exist.</p>
           <a href="/zh" style={{ background: '#ec4899', color: '#fff', padding: '10px 20px', borderRadius: 12, textDecoration: 'none', fontWeight: 600 }}>返回首頁 · Home</a>
         </div>
+        <ChatwootWidget />
       </body>
     </html>
   );
