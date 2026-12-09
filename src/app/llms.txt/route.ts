@@ -6,6 +6,7 @@ import { venues as staticVenues } from '@/lib/venues';
 import { groupBranches } from '@/lib/branchGrouping';
 import { orderRooms } from '@/lib/roomOrder';
 import { liveLandingDefs, landingPath } from '@/lib/seoLanding';
+import type { Venue } from '@/types';
 
 const SITE_URL = process.env.NEXT_PUBLIC_APP_URL || 'https://spacohk.com';
 const PHONE = process.env.NEXT_PUBLIC_WHATSAPP_NUMBER
@@ -19,7 +20,7 @@ export async function GET() {
   const lines: string[] = [];
 
   // Branches from 分店管理 (built-in list if the registry cannot be read).
-  let venueList = staticVenues.map((v) => ({ ...v, active: true }));
+  let venueList: Venue[] = staticVenues.map((v) => ({ ...v, active: true }));
   try {
     const { loadActiveVenuesServer } = await import('@/lib/venueRegistryServer');
     const live = await loadActiveVenuesServer();
