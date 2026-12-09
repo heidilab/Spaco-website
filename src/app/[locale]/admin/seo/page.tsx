@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useLocale } from 'next-intl';
 import { useAuth } from '@/contexts/AuthContext';
 import {
-  saveSeoEntry, getSeoEntryClient, SEO_PAGES, branchSeoPages, type SeoPageDef,
+  saveSeoEntry, getSeoEntryClient, SEO_PAGES, branchSeoPages, landingSeoPages, type SeoPageDef,
 } from '@/lib/seo';
 import { uploadSiteImage } from '@/lib/content';
 import { translateZhToEn } from '@/lib/translate';
@@ -26,8 +26,8 @@ export default function AdminSeoPage() {
   const [pageConfigs, setPageConfigs] = useState<Record<string, SeoEntry>>({});
   const [loading, setLoading] = useState(true);
   // Fixed pages + one entry per branch in 分店管理 the fixed list does
-  // not know (HART), so every branch page's title / description can be
-  // edited here.
+  // not know (HART) + one per programmatic /party-room/… page that has a
+  // branch, so every page's title / description can be edited here.
   const [pages, setPages] = useState<SeoPageDef[]>(SEO_PAGES);
   const [savingId, setSavingId] = useState<string | null>(null);
   const [savedId, setSavedId] = useState<string | null>(null);
@@ -40,7 +40,8 @@ export default function AdminSeoPage() {
       try {
         const { loadActiveVenues } = await import('@/lib/venueRegistry');
         const { groupBranches } = await import('@/lib/branchGrouping');
-        all = [...SEO_PAGES, ...branchSeoPages(groupBranches(await loadActiveVenues()))];
+        const venues = await loadActiveVenues();
+        all = [...SEO_PAGES, ...branchSeoPages(groupBranches(venues)), ...landingSeoPages(venues)];
       } catch { /* registry unreachable — fixed pages only */ }
       setPages(all);
       const [def, ...entries] = await Promise.all([
@@ -73,7 +74,7 @@ export default function AdminSeoPage() {
 
   const updateBilingual = (
     pageId: string,
-    field: 'title' | 'description' | 'keywords',
+    field: 'title' | 'description' | 'keywords' | 'intro',
     lang: 'zh' | 'en',
     value: string,
   ) => {
@@ -122,18 +123,18 @@ export default function AdminSeoPage() {
 
   const handleTranslate = async (
     pageId: string,
-    field: 'title' | 'description' | 'keywords',
+    field: 'title' | 'description' | 'keywords' | 'intro',
     isGlobal = false,
   ) => {
     const source = isGlobal
-      ? globalConfig[field]?.zh
+      ? (field === 'intro' ? undefined : globalConfig[field]?.zh)
       : pageConfigs[pageId]?.[field]?.zh;
     if (!source) return;
     const tag = `${pageId}-${field}`;
     setTranslating(tag);
     try {
       const en = await translateZhToEn(source);
-      if (isGlobal) updateGlobalBilingual(field, 'en', en);
+      if (isGlobal && field !== 'intro') updateGlobalBilingual(field, 'en', en);
       else updateBilingual(pageId, field, 'en', en);
     } catch (err) {
       alert(
@@ -200,24 +201,31 @@ export default function AdminSeoPage() {
               {locale === 'zh' ? '頁面' : 'Pages'}
             </p>
             <div className="space-y-0.5">
-              {pages.map((p) => {
+              {pages.map((p, i) => {
                 const isActive = activePage === p.id;
                 const has = !!pageConfigs[p.id]?.title?.zh;
+                const firstLanding = p.path.startsWith('/party-room/') && !pages[i - 1]?.path.startsWith('/party-room/');
                 return (
+                  <div key={p.id}>
+                  {firstLanding && (
+                    <p className="text-[11px] uppercase tracking-wider font-semibold text-ink-soft px-3 pt-4 pb-2">
+                      {locale === 'zh' ? 'Party Room 自動頁面' : 'Party Room landing pages'}
+                    </p>
+                  )}
                   <button
-                    key={p.id}
                     onClick={() => setActivePage(p.id)}
                     className={`w-full flex items-center justify-between gap-2 px-3 py-2 rounded-xl text-sm transition-colors ${
                       isActive ? 'bg-gradient-pink text-white shadow-glow font-semibold' : 'text-ink-soft hover:bg-white/60'
                     }`}
                   >
                     <span>{p.label[locale]}</span>
-                    {!has && (
+                    {!has && !p.path.startsWith('/party-room/') && (
                       <span title={locale === 'zh' ? '未設定' : 'Not set'}>
                         <AlertCircle size={12} className={isActive ? 'text-white/80' : 'text-amber-500'} />
                       </span>
                     )}
                   </button>
+                  </div>
                 );
               })}
             </div>
@@ -351,7 +359,7 @@ interface PageFormProps {
   locale: 'zh' | 'en';
   cfg: SeoEntry;
   updateBilingual: (
-    field: 'title' | 'description' | 'keywords',
+    field: 'title' | 'description' | 'keywords' | 'intro',
     lang: 'zh' | 'en',
     value: string,
   ) => void;
@@ -359,7 +367,7 @@ interface PageFormProps {
   onSave: () => Promise<void> | void;
   saving: boolean;
   saved: boolean;
-  onTranslate: (f: 'title' | 'description' | 'keywords') => void;
+  onTranslate: (f: 'title' | 'description' | 'keywords' | 'intro') => void;
   translating: string | null;
   userUid?: string;
 }
@@ -415,6 +423,19 @@ function PageForm({
         multiline
         hint={{ zh: '建議 120-160 字元。', en: 'Aim for 120-160 chars.' }}
       />
+
+      {page.path.startsWith('/party-room/') && (
+        <BilingualInput
+          label={{ zh: '開場段落（留空＝由分店資料自動生成）', en: 'Opening paragraph (blank = built from branch data)' }}
+          value={cfg.intro || { zh: '', en: '' }}
+          onChange={(lang, v) => updateBilingual('intro', lang, v)}
+          onTranslate={() => onTranslate('intro')}
+          translating={translating === `${page.id}-intro`}
+          locale={locale}
+          multiline
+          hint={{ zh: '標題下面嗰段。寫吓呢區／呢類聚會嘅特色，Google 會當係獨特內容。', en: 'The paragraph under the H1. Describe what is special about this area / occasion — unique copy helps ranking.' }}
+        />
+      )}
 
       <BilingualInput
         label={{ zh: '關鍵字（逗號分隔）', en: 'Keywords (comma-sep)' }}

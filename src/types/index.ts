@@ -919,6 +919,9 @@ export interface SeoEntry {
   keywords?: { zh: string; en: string };  // comma-separated
   ogImage?: string;                        // absolute URL
   noindex?: boolean;
+  /** Programmatic landing pages (/party-room/…) only: a hand-written
+   *  opening paragraph that replaces the one built from the registry. */
+  intro?: { zh: string; en: string };
 }
 
 export interface SeoDefaults extends SeoEntry {

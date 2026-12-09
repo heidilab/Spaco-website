@@ -1,6 +1,7 @@
 import type { MetadataRoute } from 'next';
 import { SEO_PAGES } from '@/lib/seo';
 import { groupBranches } from '@/lib/branchGrouping';
+import { liveLandingDefs, landingPath } from '@/lib/seoLanding';
 import type { Venue } from '@/types';
 
 const SITE_URL = process.env.NEXT_PUBLIC_APP_URL || 'https://spacohk.com';
@@ -105,7 +106,8 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
 
   // Branch pages from 分店管理 that SEO_PAGES does not list (e.g. HART).
   const listed = new Set(SEO_PAGES.map((p) => p.path));
-  for (const b of groupBranches(await fetchVenues())) {
+  const venues = await fetchVenues();
+  for (const b of groupBranches(venues)) {
     const path = `/branches/${b.slug}`;
     if (listed.has(path)) continue;
     entries.push({
@@ -113,6 +115,17 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
       alternates: { languages: { 'zh-HK': `${SITE_URL}/zh${path}`, 'en': `${SITE_URL}/en${path}` } },
     });
     entries.push({ url: `${SITE_URL}/en${path}`, lastModified: now, changeFrequency: 'monthly', priority: 0.8 });
+  }
+
+  // Programmatic landing pages (/party-room/<slug>): only those with at
+  // least one branch (lib/seoLanding), so no empty page is ever listed.
+  for (const def of liveLandingDefs(venues)) {
+    const path = landingPath(def.slug);
+    entries.push({
+      url: `${SITE_URL}/zh${path}`, lastModified: now, changeFrequency: 'weekly', priority: 0.7,
+      alternates: { languages: { 'zh-HK': `${SITE_URL}/zh${path}`, 'en': `${SITE_URL}/en${path}` } },
+    });
+    entries.push({ url: `${SITE_URL}/en${path}`, lastModified: now, changeFrequency: 'weekly', priority: 0.7 });
   }
 
   // Articles section landing

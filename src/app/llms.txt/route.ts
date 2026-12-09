@@ -5,6 +5,7 @@
 import { venues as staticVenues } from '@/lib/venues';
 import { groupBranches } from '@/lib/branchGrouping';
 import { orderRooms } from '@/lib/roomOrder';
+import { liveLandingDefs, landingPath } from '@/lib/seoLanding';
 
 const SITE_URL = process.env.NEXT_PUBLIC_APP_URL || 'https://spacohk.com';
 const PHONE = process.env.NEXT_PUBLIC_WHATSAPP_NUMBER
@@ -18,12 +19,13 @@ export async function GET() {
   const lines: string[] = [];
 
   // Branches from 分店管理 (built-in list if the registry cannot be read).
-  let branches = groupBranches(staticVenues.map((v) => ({ ...v, active: true })));
+  let venueList = staticVenues.map((v) => ({ ...v, active: true }));
   try {
     const { loadActiveVenuesServer } = await import('@/lib/venueRegistryServer');
-    const live = groupBranches(await loadActiveVenuesServer());
-    if (live.length) branches = live;
+    const live = await loadActiveVenuesServer();
+    if (live.length) venueList = live;
   } catch { /* fallback above */ }
+  const branches = groupBranches(venueList);
 
   lines.push('# SPACO');
   lines.push('');
@@ -52,6 +54,13 @@ export async function GET() {
     }
     lines.push('');
   }
+
+  lines.push('## Party room guides (by district, facility, group size)');
+  lines.push(`- All: ${SITE_URL}/en/party-room`);
+  for (const def of liveLandingDefs(venueList)) {
+    lines.push(`- ${def.name.en} party room: ${SITE_URL}/en${landingPath(def.slug)}`);
+  }
+  lines.push('');
 
   lines.push('## Services');
   lines.push('- Venue rental for private parties (family, corporate, friends)');

@@ -38,6 +38,18 @@ const nextConfig = {
         destination: '/:locale/guidelines',
         permanent: true,
       },
+      // The 尖沙咀 ad landing page (2026-11-13) moved under the programmatic
+      // /party-room/… pages (2026-12-10). Ads and links keep working.
+      {
+        source: '/tsim-sha-tsui-party-room',
+        destination: '/zh/party-room/tsim-sha-tsui',
+        permanent: true,
+      },
+      {
+        source: '/:locale(zh|en)/tsim-sha-tsui-party-room',
+        destination: '/:locale/party-room/tsim-sha-tsui',
+        permanent: true,
+      },
     ];
   },
 };

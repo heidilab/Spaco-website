@@ -2,8 +2,9 @@ import {
   collection, doc, getDoc, getDocs, setDoc, serverTimestamp,
 } from 'firebase/firestore';
 import { db } from './firebase';
-import { SeoEntry, SeoDefaults } from '@/types';
+import { SeoEntry, SeoDefaults, Venue } from '@/types';
 import type { Metadata } from 'next';
+import { liveLandingDefs, landingCards, landingPath, defaultTitle, defaultDescription } from './seoLanding';
 
 // `site_seo` collection layout:
 //   - `_default`  →  global SeoDefaults
@@ -273,15 +274,14 @@ export const SEO_PAGES: SeoPageDef[] = [
     defaultTitle: { zh: '尖沙咀店 — SPACO', en: 'TST — SPACO' },
   },
   {
-    // Ad landing page listing the 尖沙咀 branches (lib/districtLanding).
-    // Not in the site menu.
-    id: 'landing-tst',
-    path: '/tsim-sha-tsui-party-room',
-    label: { zh: '尖沙咀廣告頁', en: 'TST landing page' },
-    defaultTitle: { zh: '尖沙咀 Party Room — SPACO', en: 'Tsim Sha Tsui Party Room — SPACO' },
+    // Hub of the programmatic landing pages (lib/seoLanding).
+    id: 'party-room',
+    path: '/party-room',
+    label: { zh: 'Party Room 一覽', en: 'Party Room hub' },
+    defaultTitle: { zh: '香港 Party Room 一覽｜按地區、設施、人數揀場地 — SPACO', en: 'Hong Kong Party Rooms | Browse by District, Facility & Group Size — SPACO' },
     defaultDescription: {
-      zh: 'SPACO 尖沙咀 Party Room：兩間全自助派對場地，睇晒每間嘅場地相、尺寸同容納人數，再入去睇詳細介紹同價錢。',
-      en: 'SPACO party rooms in Tsim Sha Tsui: two self-service venues — compare photos, size and capacity, then open each for full details and prices.',
+      zh: 'SPACO 全港全自助 Party Room：按銅鑼灣、灣仔、上環、尖沙咀，或者 BBQ、打邊爐、桌球、麻雀，又或者 10 至 70 人揀場地，每位 HK$50 起。',
+      en: 'SPACO self-service party rooms across Hong Kong: browse by Causeway Bay, Wan Chai, Sheung Wan and Tsim Sha Tsui, by BBQ, hotpot, pool and mahjong, or by group size from 10 to 70. From HK$50/head.',
     },
   },
 ];
@@ -306,6 +306,26 @@ export function branchSeoPages(branches: Array<{ slug: string; name: { zh: strin
       label: { zh: `${b.name.zh}分店`, en: `${b.name.en || b.name.zh} Branch` },
       defaultTitle: { zh: `${b.name.zh} Party Room | SPACO`, en: `${b.name.en || b.name.zh} Party Room | SPACO` },
     }));
+}
+
+/**
+ * SEO page definitions for the programmatic landing pages (/party-room/…,
+ * lib/seoLanding) that have at least one branch. Their default title /
+ * description come from the registry; SEO 管理 can override them and add
+ * a hand-written intro. The 尖沙咀 page keeps the old ad page's id
+ * (landing-tst) so what Heidi saved there still applies.
+ */
+export function landingSeoPages(venues: Venue[]): SeoPageDef[] {
+  return liveLandingDefs(venues).map((def) => {
+    const cards = landingCards(venues, def);
+    return {
+      id: def.seoId,
+      path: landingPath(def.slug),
+      label: { zh: `${def.name.zh} Party Room`, en: `${def.name.en} Party Room` },
+      defaultTitle: defaultTitle(def, cards),
+      defaultDescription: defaultDescription(def, cards),
+    };
+  });
 }
 
 /** Map a branch slug to the SEO page id used in Firestore. */
