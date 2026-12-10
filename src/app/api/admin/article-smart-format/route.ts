@@ -61,7 +61,6 @@ export async function POST(req: NextRequest) {
       system: SYSTEM,
       prompt,
       maxTokens: 4096,
-      temperature: 0.4,
     });
 
     // Strip accidental code-fence wrapping if Claude includes it.

@@ -5,13 +5,16 @@
  */
 
 const ANTHROPIC_API = 'https://api.anthropic.com/v1/messages';
-const MODEL = process.env.ANTHROPIC_MODEL || 'claude-sonnet-4-5-20250929';
+// Default is the current Opus. The previous default, claude-sonnet-4-5-20250929,
+// was retired on 2026-11-30 and every call 404'd (article translate /
+// smart-format in 後台). Current models reject `temperature`, so it is no
+// longer sent.
+const MODEL = process.env.ANTHROPIC_MODEL || 'claude-opus-5-5';
 
 export interface ClaudeMessageInput {
   system?: string;
   prompt: string;
   maxTokens?: number;
-  temperature?: number;
 }
 
 export async function callClaude(input: ClaudeMessageInput): Promise<string> {
@@ -28,7 +31,6 @@ export async function callClaude(input: ClaudeMessageInput): Promise<string> {
     body: JSON.stringify({
       model: MODEL,
       max_tokens: input.maxTokens ?? 4096,
-      temperature: input.temperature ?? 0.3,
       ...(input.system ? { system: input.system } : {}),
       messages: [{ role: 'user', content: input.prompt }],
     }),

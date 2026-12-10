@@ -58,7 +58,6 @@ export async function POST(req: NextRequest) {
       system: SYSTEM,
       prompt,
       maxTokens: 4096,
-      temperature: 0.3,
     });
 
     // Tolerant JSON parsing — strip code fence if present.
