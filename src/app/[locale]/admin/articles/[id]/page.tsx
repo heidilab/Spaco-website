@@ -20,6 +20,7 @@ import { marked } from 'marked';
 import RichEditor from '@/components/article/RichEditor';
 
 import { looksLikeMarkdown } from '@/lib/pasteContent';
+import { USE_CASES, LANDING_TAG_PREFIX } from '@/lib/seoUseCase';
 
 function ensureHtml(input: string): string {
   if (!input) return '';
@@ -542,6 +543,39 @@ export default function AdminArticleEditPage() {
               className="w-full px-3 py-2 rounded-xl bg-white border border-charcoal/15 focus:outline-none focus:border-pink/50 text-sm"
               placeholder={locale === 'zh' ? '生日, BBQ, 親子(逗號分隔)' : 'tips, party, bbq (comma-separated)'}
             />
+            {/* Phase 2 programmatic SEO (2026-12-10): a `landing:<use-case>`
+             *  tag adds the「適合嘅 SPACO 分店」block under the article,
+             *  lists it on the /party-room/ pages, and makes
+             *  /party-room/<use-case> redirect here. Click to toggle. */}
+            <div className="pt-1 space-y-1.5">
+              <p className="text-xs text-ink-soft">
+                {locale === 'zh' ? '用途頁（撳一下加入；文章底部會自動出現分店卡片同預訂掣）：' : 'Occasion page (click to add; the article gets branch cards and a booking button at the bottom):'}
+              </p>
+              <div className="flex flex-wrap gap-1.5">
+                {USE_CASES.map((u) => {
+                  const tags = tagsRaw.split(',').map((t) => t.trim()).filter(Boolean);
+                  const on = tags.some((t) => t.toLowerCase() === u.tag);
+                  return (
+                    <button
+                      key={u.slug}
+                      type="button"
+                      onClick={() => {
+                        const rest = tags.filter((t) => t.toLowerCase() !== u.tag);
+                        setTagsRaw((on ? rest : [...rest, u.tag]).join(', '));
+                      }}
+                      className={`text-xs px-2.5 py-1 rounded-pill border transition-colors ${on ? 'bg-pink text-white border-pink' : 'bg-white border-charcoal/15 text-ink-soft hover:border-pink/50'}`}
+                    >
+                      {u.name[locale] || u.name.zh}
+                    </button>
+                  );
+                })}
+              </div>
+              <p className="text-[11px] text-ink-soft/80">
+                {locale === 'zh'
+                  ? `亦可以手動加 ${LANDING_TAG_PREFIX}bbq、${LANDING_TAG_PREFIX}causeway-bay 等，文章就會掛喺該 Party Room 頁面。`
+                  : `You can also type ${LANDING_TAG_PREFIX}bbq, ${LANDING_TAG_PREFIX}causeway-bay etc. to attach the article to that party room page.`}
+              </p>
+            </div>
           </div>
 
           {/* ── SEO meta overrides ── Per-Heidi 2026-06-22.

@@ -6,6 +6,8 @@ import { venues as staticVenues } from '@/lib/venues';
 import { groupBranches } from '@/lib/branchGrouping';
 import { orderRooms } from '@/lib/roomOrder';
 import { liveLandingDefs, landingPath } from '@/lib/seoLanding';
+import { liveUseCases, useCasePath } from '@/lib/seoUseCase';
+import { listPublishedArticleSummaries } from '@/lib/articlesServer';
 import type { Venue } from '@/types';
 
 const SITE_URL = process.env.NEXT_PUBLIC_APP_URL || 'https://spacohk.com';
@@ -60,6 +62,11 @@ export async function GET() {
   lines.push(`- All: ${SITE_URL}/en/party-room`);
   for (const def of liveLandingDefs(venueList)) {
     lines.push(`- ${def.name.en} party room: ${SITE_URL}/en${landingPath(def.slug)}`);
+  }
+  // Use-case guides (articles tagged landing:<use-case>; the short address
+  // redirects to the article).
+  for (const { useCase } of liveUseCases(await listPublishedArticleSummaries())) {
+    lines.push(`- ${useCase.name.en} venue guide: ${SITE_URL}/en${useCasePath(useCase.slug)}`);
   }
   lines.push('');
 

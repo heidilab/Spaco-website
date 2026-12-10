@@ -4,7 +4,11 @@ import { Newspaper, ChevronLeft } from 'lucide-react';
 import { adminDb } from '@/lib/firebaseAdmin';
 import { Article } from '@/types';
 import ArticleView from '@/components/article/ArticleView';
+import UseCaseBranches from '@/components/branch/UseCaseBranches';
 import { withBrandSuffix } from '@/lib/seo';
+import { articleAttachment, attachmentCards } from '@/lib/seoUseCase';
+import { liveLandingDefs, relatedLanding } from '@/lib/seoLanding';
+import { loadLandingVenues } from '@/lib/seoLandingServer';
 
 const COLLECTION = 'articles';
 const SITE_URL = 'https://spacohk.com';
@@ -101,9 +105,23 @@ export default async function ArticleDetailPage({ params }: { params: Promise<{ 
 
   const title = article.title[locale] || article.title.zh;
 
+  // A `landing:<use-case|page>` tag adds the branch block (Phase 2
+  // programmatic SEO, 2026-12-10). Built from 分店管理 per request.
+  const attachment = articleAttachment(article.tags);
+  let branches: React.ReactNode = null;
+  if (attachment) {
+    const venues = await loadLandingVenues();
+    const cards = attachmentCards(venues, attachment);
+    const live = liveLandingDefs(venues);
+    const related = attachment.kind === 'use-case'
+      ? live.filter((d) => attachment.useCase.related.includes(d.slug)).map((d) => ({ slug: d.slug, name: d.name, kind: d.kind }))
+      : relatedLanding(attachment.def, live).slice(0, 6);
+    branches = <UseCaseBranches attachment={attachment} cards={cards} related={related} locale={locale} />;
+  }
+
   return (
     <>
-      <ArticleView article={safeArticle} locale={locale} />
+      <ArticleView article={safeArticle} locale={locale} afterContent={branches} />
 
       {/* Breadcrumb JSON-LD — helps engines place the article in the
        *  site structure (AI-friendliness audit 2026-08). */}

@@ -8,7 +8,7 @@
 // override the title / description and replace the opening paragraph.
 
 import type { Metadata } from 'next';
-import { notFound } from 'next/navigation';
+import { notFound, redirect } from 'next/navigation';
 import { buildMetadata, getSeoEntry } from '@/lib/seo';
 import { buildBreadcrumbLd, buildFaqPageLd } from '@/lib/jsonLd';
 import JsonLd from '@/components/seo/JsonLd';
@@ -18,6 +18,8 @@ import {
   landingFaq, relatedLanding, landingH1, landingPath, type Locale,
 } from '@/lib/seoLanding';
 import { loadLandingVenues } from '@/lib/seoLandingServer';
+import { findUseCase, useCaseArticle, relatedArticles } from '@/lib/seoUseCase';
+import { listPublishedArticleSummaries } from '@/lib/articlesServer';
 
 export const dynamic = 'force-dynamic';
 
@@ -27,7 +29,7 @@ type Params = { params: { locale: string; slug: string } };
 
 export async function generateMetadata({ params }: Params): Promise<Metadata> {
   const def = findLandingDef(params.slug);
-  if (!def) return {};
+  if (!def) return findUseCase(params.slug) ? { robots: { index: false, follow: true } } : {};
   const cards = landingCards(await loadLandingVenues(), def);
   if (cards.length === 0) return { robots: { index: false, follow: false } };
   return buildMetadata({
@@ -41,8 +43,15 @@ export async function generateMetadata({ params }: Params): Promise<Metadata> {
 export default async function Page({ params }: Params) {
   const locale: Locale = params.locale === 'en' ? 'en' : 'zh';
   const def = findLandingDef(params.slug);
-  if (!def) notFound();
-  const venues = await loadLandingVenues();
+  if (!def) {
+    // /party-room/birthday etc. (Phase 2): a stable address for the use
+    // case's article, written in 後台「文章」and tagged `landing:<slug>`.
+    const useCase = findUseCase(params.slug);
+    const article = useCase ? useCaseArticle(await listPublishedArticleSummaries(), useCase) : undefined;
+    if (!article) notFound();
+    redirect(`/${locale}/articles/${article.slug}`);
+  }
+  const [venues, articles] = await Promise.all([loadLandingVenues(), listPublishedArticleSummaries()]);
   const cards = landingCards(venues, def);
   if (cards.length === 0) notFound();
 
@@ -50,6 +59,7 @@ export default async function Page({ params }: Params) {
   const intro = entry?.intro?.[locale]?.trim() || defaultIntro(def, cards)[locale];
   const faq = landingFaq(def, cards);
   const related = relatedLanding(def, liveLandingDefs(venues));
+  const reads = relatedArticles(articles, def);
 
   const url = `${SITE_URL}/${locale}${landingPath(def.slug)}`;
   const ld = [
@@ -75,7 +85,7 @@ export default async function Page({ params }: Params) {
   return (
     <>
       <JsonLd data={ld} />
-      <PartyRoomLanding def={def} cards={cards} intro={intro} faq={faq} related={related} locale={locale} />
+      <PartyRoomLanding def={def} cards={cards} intro={intro} faq={faq} related={related} articles={reads} locale={locale} />
     </>
   );
 }

@@ -4,8 +4,9 @@
 // a visitor can pick the way they think (where / what / how many).
 
 import type { Metadata } from 'next';
+import { Fragment } from 'react';
 import { Link } from '@/i18n/routing';
-import { ArrowRight, MapPin, Flame, Users } from 'lucide-react';
+import { ArrowRight, MapPin, Flame, Users, PartyPopper } from 'lucide-react';
 import { buildMetadata, pageDefById } from '@/lib/seo';
 import { buildBreadcrumbLd } from '@/lib/jsonLd';
 import JsonLd from '@/components/seo/JsonLd';
@@ -13,6 +14,8 @@ import {
   liveLandingDefs, landingCards, landingStats, landingPath, type LandingDef, type LandingKind, type Locale,
 } from '@/lib/seoLanding';
 import { loadLandingVenues } from '@/lib/seoLandingServer';
+import { liveUseCases, useCasePath } from '@/lib/seoUseCase';
+import { listPublishedArticleSummaries } from '@/lib/articlesServer';
 
 export const dynamic = 'force-dynamic';
 
@@ -38,8 +41,11 @@ const GROUPS: Array<{ kind: LandingKind; title: { zh: string; en: string }; icon
 export default async function Page({ params }: { params: { locale: string } }) {
   const locale: Locale = params.locale === 'en' ? 'en' : 'zh';
   const zh = locale === 'zh';
-  const venues = await loadLandingVenues();
+  const [venues, articles] = await Promise.all([loadLandingVenues(), listPublishedArticleSummaries()]);
   const live = liveLandingDefs(venues);
+  // 按用途 (Phase 2): use cases whose article exists, linked by their
+  // stable /party-room/<use-case> address.
+  const useCases = liveUseCases(articles);
   const entry = (def: LandingDef) => {
     const cards = landingCards(venues, def);
     const s = landingStats(cards);
@@ -83,8 +89,30 @@ export default async function Page({ params }: { params: { locale: string } }) {
         {GROUPS.map((g) => {
           const items = live.filter((d) => d.kind === g.kind).map(entry);
           if (items.length === 0) return null;
-          return (
-            <section key={g.kind} className="px-6 md:px-12 lg:px-20 pb-12 relative z-10">
+          return (<Fragment key={g.kind}>
+            {g.kind === 'district-facility' && useCases.length > 0 && (
+              <section className="px-6 md:px-12 lg:px-20 pb-12 relative z-10">
+                <div className="max-content mx-auto">
+                  <h2 className="text-2xl font-bold font-display text-ink mb-4 flex items-center gap-2">
+                    <PartyPopper size={18} className="text-pink" />{zh ? '按用途' : 'By occasion'}
+                  </h2>
+                  <ul className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                    {useCases.map(({ useCase, article }) => (
+                      <li key={useCase.slug}>
+                        <Link href={useCasePath(useCase.slug)} className="group glass-card p-5 flex items-center justify-between gap-3 hover:-translate-y-0.5 transition-all">
+                          <div>
+                            <p className="font-bold text-ink">{useCase.name[locale] || useCase.name.zh} Party Room</p>
+                            <p className="text-xs text-ink-soft mt-1 line-clamp-1">{article.title[locale] || article.title.zh}</p>
+                          </div>
+                          <ArrowRight size={16} className="text-pink shrink-0 group-hover:translate-x-1 transition-transform" />
+                        </Link>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              </section>
+            )}
+            <section className="px-6 md:px-12 lg:px-20 pb-12 relative z-10">
               <div className="max-content mx-auto">
                 <h2 className="text-2xl font-bold font-display text-ink mb-4 flex items-center gap-2">{g.icon}{g.title[locale]}</h2>
                 <ul className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
@@ -106,7 +134,7 @@ export default async function Page({ params }: { params: { locale: string } }) {
                 </ul>
               </div>
             </section>
-          );
+          </Fragment>);
         })}
         <div className="pb-10" />
       </div>

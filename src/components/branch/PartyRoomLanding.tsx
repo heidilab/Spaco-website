@@ -8,20 +8,23 @@
 // (lib/seoLanding), never shared boilerplate.
 
 import { Link } from '@/i18n/routing';
-import { ArrowRight, MapPin, Maximize, Users, Clock, Tag, Check, HelpCircle } from 'lucide-react';
+import { ArrowRight, MapPin, Maximize, Users, Clock, Tag, Check, HelpCircle, Newspaper } from 'lucide-react';
 import type { LandingBranchCard, LandingDef, LandingFaq, RelatedLink, Locale } from '@/lib/seoLanding';
 import { landingH1, landingPath, LANDING_BASE } from '@/lib/seoLanding';
+import type { ArticleSummary } from '@/lib/seoUseCase';
 
 const GRADIENTS = ['bg-gradient-pink', 'bg-gradient-cool', 'bg-gradient-sunset', 'bg-gradient-warm'];
 
 export default function PartyRoomLanding({
-  def, cards, intro, faq, related, locale,
+  def, cards, intro, faq, related, articles = [], locale,
 }: {
   def: LandingDef;
   cards: LandingBranchCard[];
   intro: string;
   faq: LandingFaq[];
   related: RelatedLink[];
+  /** 相關文章: articles tagged for this page or a use case (Phase 2). */
+  articles?: ArticleSummary[];
   locale: Locale;
 }) {
   const zh = locale === 'zh';
@@ -210,6 +213,38 @@ export default function PartyRoomLanding({
                 </details>
               ))}
             </div>
+          </div>
+        </section>
+      )}
+
+      {/* Related articles (use-case guides written in 後台「文章」) */}
+      {articles.length > 0 && (
+        <section className="px-6 md:px-12 lg:px-20 pb-16 relative z-10">
+          <div className="max-content mx-auto">
+            <h2 className="text-2xl md:text-3xl font-bold font-display text-ink mb-5 flex items-center gap-2">
+              <Newspaper size={22} className="text-pink" />
+              {zh ? '派對攻略' : 'Party guides'}
+            </h2>
+            <ul className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+              {articles.map((a) => {
+                const t = a.title[locale] || a.title.zh;
+                const ex = a.excerpt[locale] || a.excerpt.zh;
+                return (
+                  <li key={a.slug}>
+                    <Link href={`/articles/${a.slug}`} className="group glass-card overflow-hidden flex flex-col h-full hover:-translate-y-0.5 transition-all">
+                      {a.heroImage && (
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <img src={a.heroImage} alt={t} loading="lazy" decoding="async" className="w-full aspect-[16/9] object-cover" />
+                      )}
+                      <div className="p-5">
+                        <p className="font-bold text-ink leading-snug group-hover:text-pink transition-colors">{t}</p>
+                        {ex && <p className="mt-2 text-sm text-ink-soft line-clamp-2">{ex}</p>}
+                      </div>
+                    </Link>
+                  </li>
+                );
+              })}
+            </ul>
           </div>
         </section>
       )}

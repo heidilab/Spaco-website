@@ -35,13 +35,20 @@ export default function ArticleView({
   article,
   locale,
   isPreview = false,
+  afterContent,
 }: {
   article: Article;
   locale: 'zh' | 'en';
   isPreview?: boolean;
+  /** Rendered between the body and the footer: the article page passes
+   *  the「適合嘅 SPACO 分店」block for a `landing:` tagged article. */
+  afterContent?: React.ReactNode;
 }) {
   const title = article.title[locale] || article.title.zh;
   const content = article.content[locale] || article.content.zh;
+  // `landing:<…>` tags wire the article to a /party-room/ page or a use
+  // case (lib/seoUseCase); they are not for readers.
+  const visibleTags = (article.tags || []).filter((t) => !t.trim().toLowerCase().startsWith('landing:'));
   const html = content
     ? (looksLikeMarkdown(content) ? marked.parse(content) as string : content)
     : '';
@@ -76,9 +83,9 @@ export default function ArticleView({
           )}
 
           <div className="mb-8 space-y-3">
-            {article.tags && article.tags.length > 0 && (
+            {visibleTags.length > 0 && (
               <div className="flex flex-wrap gap-2">
-                {article.tags.map((t) => (
+                {visibleTags.map((t) => (
                   <span key={t} className="text-xs px-3 py-1 rounded-pill bg-pink/10 text-pink font-medium">#{t}</span>
                 ))}
               </div>
@@ -111,6 +118,8 @@ export default function ArticleView({
             "
             dangerouslySetInnerHTML={{ __html: html }}
           />
+
+          {afterContent}
 
           {!isPreview && (
             <div className="mt-12 pt-8 border-t border-charcoal/10 flex flex-wrap items-center justify-between gap-4">
