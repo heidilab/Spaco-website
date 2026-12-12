@@ -55,7 +55,9 @@ export async function POST(req: NextRequest) {
         { status: 400 },
       );
     }
-    const total = Math.max(0, Math.floor(body.amount || 0));
+    // Cents are real money: a $0.5 尾數 (half-child drink rounding) must be
+    // recordable; Math.floor turned it into 0 and refused it (2026-12-12).
+    const total = Math.max(0, Math.round((Number(body.amount) || 0) * 100) / 100);
     if (total <= 0) {
       return NextResponse.json({ error: 'amount must be > 0' }, { status: 400 });
     }

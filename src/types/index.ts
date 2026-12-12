@@ -390,6 +390,12 @@ export interface BookingRecord {
    *  from the headcount by calculatePricing (lib/pricing
    *  peakSurchargeOverrideOf), so a later pax change keeps the rate. */
   peakSurchargePerHeadOverride?: number | null;
+  /** The peak_days $/位 surcharge in force when the booking was CREATED
+   *  (Heidi 2026-12-12: a later change to that date's 特別日子 setting is
+   *  for new bookings only). 0 = no surcharge that day. Read through
+   *  lib/pricing peakSurchargeLockOf on every re-price; bookings made
+   *  before the stamp existed have it inferred from their stored rent. */
+  peakSurchargePerHeadApplied?: number | null;
   /** Internal Airbnb-platform booking (Heidi 2026-09-28): flat admin
    *  totals, NO security deposit; 按金結算 becomes extra-charge chasing
    *  (deductions overflow straight into balanceDue). */

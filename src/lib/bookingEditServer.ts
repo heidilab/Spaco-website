@@ -22,7 +22,8 @@ import { loadAllVenuesServer, venuesSharingSpaceServer } from './venueRegistrySe
 import { getVenueById, venues as staticVenues } from './venues';
 import {
   calculatePricing, calculateDeposit, fixedRentOf, venueDrinksIncluded, stampAddOnPrices, subtractHours, formatAddOnsForStaff,
-  peakSurchargeOverrideOf,
+  peakSurchargeLockOf,
+  inferPeakSurchargePerHead,
 } from './pricing';
 import { adminDiscountAmount, computeBalanceDue } from './bookingMoney';
 import { resolvePeakRule } from './peakDayRules';
@@ -252,7 +253,17 @@ export async function updateBookingServer(
       const peakRule = resolvePeakRule(peakCfg, targetVenueId);
       if (peakRule?.forceWeekendRate && !isWeekend) isWeekend = true;
       patch.isWeekend = isWeekend;
-      const computed = calculatePricing(venueForPricing, isWeekend, hours, guests, addOns, children, peakRule?.surchargePerHead || 0, peakSurchargeOverrideOf(booking), fixedRentOf(booking), next.date);
+      // 特別日子附加費 stays at the rate this booking was made with; the
+      // rent is read back against the ORIGINAL venue when the venue moves.
+      const originalVenue = venueChanged
+        ? (registry.find((v) => v.id === booking.venueId) ?? getVenueById(booking.venueId) ?? staticVenues.find((v) => v.id === booking.venueId))
+        : venueForPricing;
+      const peakLock = peakSurchargeLockOf(booking, originalVenue);
+      if (typeof booking.peakSurchargePerHeadApplied !== 'number' && typeof booking.peakSurchargePerHeadOverride !== 'number' && typeof booking.peakSurchargeOverride !== 'number') {
+        const inferred = inferPeakSurchargePerHead(booking, originalVenue);
+        if (inferred !== null) patch.peakSurchargePerHeadApplied = inferred;
+      }
+      const computed = calculatePricing(venueForPricing, isWeekend, hours, guests, addOns, children, peakRule?.surchargePerHead || 0, peakLock, fixedRentOf(booking), next.date);
 
       // Promo rescaled against the new bill (per_pax / percent / free_drinks).
       let promoDiscount = booking.promoDiscount || 0;

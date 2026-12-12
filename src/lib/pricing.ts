@@ -876,12 +876,87 @@ export type PeakSurchargeOverride = number | { perHead: number } | null | undefi
  *  (follow the rule). Accepts undefined so `peakSurchargeOverrideOf(b)`
  *  is safe before the record loads. */
 export function peakSurchargeOverrideOf(
-  b: { peakSurchargePerHeadOverride?: number | null; peakSurchargeOverride?: number | null } | null | undefined,
+  b: PeakLockBooking | null | undefined,
 ): PeakSurchargeOverride {
   if (!b) return null;
   if (typeof b.peakSurchargePerHeadOverride === 'number') return { perHead: Math.max(0, b.peakSurchargePerHeadOverride) };
   if (typeof b.peakSurchargeOverride === 'number') return b.peakSurchargeOverride;
+  // The rate stamped when the booking was made (Heidi 2026-12-12): a later
+  // change to that date's 特別日子 setting is for NEW bookings only.
+  if (typeof b.peakSurchargePerHeadApplied === 'number') return { perHead: Math.max(0, b.peakSurchargePerHeadApplied) };
   return null;
+}
+
+/** The booking fields the 特別日子附加費 lock reads. */
+export interface PeakLockBooking {
+  peakSurchargePerHeadOverride?: number | null;
+  peakSurchargeOverride?: number | null;
+  /** $/位 特別日子附加費 in force when the booking was created. */
+  peakSurchargePerHeadApplied?: number | null;
+  pricing?: { baseCharge?: number } | null;
+  isWeekend?: boolean;
+  hours?: number;
+  guestCount?: number;
+  childCount?: number | null;
+  packageSlug?: string | null;
+  isCommercial?: boolean;
+}
+
+/**
+ * The $/位 特別日子附加費 a booking made BEFORE the stamp existed was priced
+ * with, read back out of its own stored rent: baseCharge = round(perHead
+ * × equiv × hours) + round(S × equiv), so S = (baseCharge − rent) / equiv.
+ *
+ * #D8v6SymJ (2026-12-10): the 26 Dec surcharge was lowered $100 → $80 on
+ * 30 Nov; adding one adult to a booking made on 26 Nov re-priced all 10.5
+ * existing heads at $80, so the new adult appeared to cost $185 instead of
+ * $395. null when the booking carries no rent of its own (package /
+ * 商業租場), the venue tier is missing, or the figure does not come out as
+ * a clean half-dollar rate (venue rate changed since) — the caller then
+ * follows the rule as before.
+ */
+export function inferPeakSurchargePerHead(
+  b: PeakLockBooking | null | undefined,
+  venue: { pricing: { weekday: { perHead: number }; weekend: { perHead: number } } } | null | undefined,
+): number | null {
+  if (!b || !venue || b.packageSlug || b.isCommercial) return null;
+  const baseCharge = b.pricing?.baseCharge;
+  const hours = b.hours;
+  const guests = b.guestCount;
+  if (typeof baseCharge !== 'number' || typeof hours !== 'number' || typeof guests !== 'number' || hours <= 0 || guests <= 0) return null;
+  const tier = b.isWeekend ? venue.pricing.weekend : venue.pricing.weekday;
+  if (!tier || typeof tier.perHead !== 'number') return null;
+  const children = Math.max(0, b.childCount ?? 0);
+  const equiv = adultEquivalent(Math.max(0, guests - children), children);
+  if (equiv <= 0) return null;
+  const rent = Math.round(tier.perHead * equiv * hours);
+  const diff = baseCharge - rent;
+  if (diff < 0) return null;
+  const perHead = diff / equiv;
+  if (!Number.isFinite(perHead) || perHead > 1000) return null;
+  // Accept whole or half dollars only; anything else means the stored rent
+  // was not produced by this formula at this venue rate.
+  if (Math.abs(perHead * 2 - Math.round(perHead * 2)) > 1e-6) return null;
+  return Math.round(perHead * 2) / 2;
+}
+
+/**
+ * The surcharge to hand calculatePricing when RE-PRICING an existing
+ * booking (edit, pax change, admin recalc, breakdown display): the CS
+ * override, else the rate stamped at creation, else the rate inferred
+ * from the stored rent, else null (follow today's rule — legacy bookings
+ * whose rent cannot be read back). Every re-pricing of an EXISTING booking
+ * must use this, never peakSurchargeOverrideOf alone, or a later
+ * 特別日子 edit silently re-prices heads the customer already paid for.
+ */
+export function peakSurchargeLockOf(
+  b: PeakLockBooking | null | undefined,
+  venue: { pricing: { weekday: { perHead: number }; weekend: { perHead: number } } } | null | undefined,
+): PeakSurchargeOverride {
+  const explicit = peakSurchargeOverrideOf(b);
+  if (explicit !== null) return explicit;
+  const inferred = inferPeakSurchargePerHead(b, venue);
+  return inferred === null ? null : { perHead: inferred };
 }
 
 /** The typed rent of a 商業租場 booking, to pass as calculatePricing's

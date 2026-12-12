@@ -10,7 +10,7 @@
 
 import { describe, it, expect } from 'vitest';
 import {
-  depositSettlementAmounts, POINTS_PER_HKD, pointsToHkd, hkdToPoints,
+  depositSettlementAmounts, heldDepositCredit, POINTS_PER_HKD, pointsToHkd, hkdToPoints,
   grossSubtotal, computeGrandTotal, netConsumption, displayBillTotal, discountedSubtotal,
   paidBase, surchargePaid, paidGateway, computeBalanceDue, isRefundEntry,
   amountOwed, hasOutstanding, isSettlementOverflow,
@@ -458,5 +458,28 @@ describe('refunds are not part of what the customer paid (site review 2026-11-13
     expect(paidBase({ ...paid, payments: [...paid.payments, { amount: -300 }] })).toBe(3000);
     expect(isRefundEntry({ amount: -300 })).toBe(true);
     expect(isRefundEntry({ amount: 300 })).toBe(false);
+  });
+});
+
+// #D8v6SymJ (2026-12-10): one adult added after full payment. The $185 owed
+// must be chased in full; the deposit line must not show 2,000 − 185.
+describe('heldDepositCredit — an unpaid 尾數 never comes out of the deposit before settlement', () => {
+  const b = {
+    pricing: { baseCharge: 4255, addOnTotal: 788, subtotal: 5043, securityDeposit: 2000, deposit: 7043 },
+    payments: [{ amount: 6858 }],
+  };
+  it('shows the contractual deposit while the balance is still owed', () => {
+    expect(heldDepositCredit(b)).toBe(2000);
+    expect(amountOwed(b)).toBe(185);
+    // Settlement arithmetic is unchanged: this is what a refund could be today.
+    expect(depositSettlementAmounts(b).available).toBe(1815);
+  });
+  it('returns to the deposit once the balance is paid, and adds a genuine overpayment', () => {
+    expect(heldDepositCredit({ ...b, payments: [{ amount: 6858 }, { amount: 185 }] })).toBe(2000);
+    expect(heldDepositCredit({ ...b, payments: [{ amount: 7043 }, { amount: 390 }] })).toBe(2390);
+    expect(heldDepositCredit({ ...b, payments: [] })).toBe(2000);
+  });
+  it('ignores refunds and card surcharges like paidBase does', () => {
+    expect(heldDepositCredit({ ...b, payments: [{ amount: 7043, cardSurcharge: 105 }, { amount: -100, isRefund: true }] })).toBe(2000);
   });
 });

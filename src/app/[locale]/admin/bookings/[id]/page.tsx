@@ -39,7 +39,6 @@ import {
 import {
   allAddOns, findAddOn,
   calculatePricing,
-  peakSurchargeOverrideOf,
   calcShishaPrice,
   calcCateringTotal,
   venueDrinksIncluded,
@@ -47,10 +46,12 @@ import {
   PARTIAL_PAX_ADDON_IDS,
   addOnPartialPax,
   fixedRentOf,
+  peakSurchargeLockOf,
+  adultEquivalent,
   addOnUnitPrice, shishaFlavors, keepSoldTotals,
 } from '@/lib/pricing';
 import { useAddOnConfig } from '@/lib/addOnConfigClient';
-import { depositSettlementAmounts, amountOwed, paidBase, isSettlementOverflow, computeGrandTotal, netConsumption, discountedSubtotal, computeBalanceDue, adminDiscountAmount } from '@/lib/bookingMoney';
+import { depositSettlementAmounts, amountOwed, paidBase, isSettlementOverflow, computeGrandTotal, netConsumption, discountedSubtotal, computeBalanceDue, adminDiscountAmount, heldDepositCredit, isDepositSettled } from '@/lib/bookingMoney';
 
 /**
  * Live-preview recompute of free_drinks promo amount when admin
@@ -495,7 +496,7 @@ export default function AdminBookingDetailPage() {
         liveAddOns,
         childCount,
         resolvePeakRule(editPeakCfg, venueId)?.surchargePerHead || 0,
-        peakSurchargeOverrideOf(bookingForFormula),
+        peakSurchargeLockOf(bookingForFormula, venues.find((v) => v.id === bookingForFormula.venueId) ?? liveVenue),
         fixedRentOf(bookingForFormula),
         date || booking?.date,
       );
@@ -2093,7 +2094,7 @@ export default function AdminBookingDetailPage() {
                         liveAddOns,
                         childCount,
                         resolvePeakRule(bookingPeakCfg, booking.venueId)?.surchargePerHead || 0,
-                        peakSurchargeOverrideOf(booking),
+                        peakSurchargeLockOf(booking, liveVenue),
                         fixedRentOf(booking),
                         booking.date,
                       );
@@ -2353,13 +2354,45 @@ export default function AdminBookingDetailPage() {
             {/* 場租 — venue rental line. Pulled from pricing.baseCharge
              *  (storage) so it survives off-formula edits. Heidi's spec
              *  places this between 人數 and 附加服務. */}
-            {(booking.pricing?.baseCharge ?? 0) > 0 && (
-              <Row
-                icon={<Calculator size={14} />}
-                label={locale === 'zh' ? '場租' : 'Venue rental'}
-                value={`HK$${(booking.pricing.baseCharge || 0).toLocaleString()}`}
-              />
-            )}
+            {(booking.pricing?.baseCharge ?? 0) > 0 && (() => {
+              // 場租 is stored WITH the 特別日子附加費 folded in (finance
+              // categories need it that way). Show the surcharge as its
+              // own line so staff can see what the customer was charged
+              // for the day (Heidi 2026-12-12). The rate is the one the
+              // booking was made with (peakSurchargeLockOf), never today's.
+              const baseCharge = booking.pricing.baseCharge || 0;
+              const rentVenue = venues.find((v) => v.id === booking.venueId);
+              const lock = booking.isCommercial || booking.packageSlug ? null : peakSurchargeLockOf(booking, rentVenue);
+              const children = Math.max(0, booking.childCount ?? 0);
+              const equiv = adultEquivalent(Math.max(0, booking.guestCount - children), children);
+              const perHead = booking.isCommercial || booking.packageSlug ? null
+                : lock && typeof lock === 'object' ? lock.perHead
+                : typeof lock === 'number' ? null
+                : (resolvePeakRule(bookingPeakCfg, booking.venueId)?.surchargePerHead || 0);
+              const peakTotal = Math.min(baseCharge, Math.max(0,
+                typeof lock === 'number' ? Math.round(lock) : perHead ? Math.round(perHead * equiv) : 0));
+              const paxLabel = children > 0
+                ? (locale === 'zh' ? `${booking.guestCount - children}成人 + ${children}小童` : `${booking.guestCount - children} adults + ${children} kids`)
+                : (locale === 'zh' ? `${booking.guestCount}人` : `${booking.guestCount} pax`);
+              return (
+                <>
+                  <Row
+                    icon={<Calculator size={14} />}
+                    label={locale === 'zh' ? '場租' : 'Venue rental'}
+                    value={`HK$${(baseCharge - peakTotal).toLocaleString()}`}
+                  />
+                  {peakTotal > 0 && (
+                    <Row
+                      label={locale === 'zh'
+                        ? `🎉 特別日子附加費${perHead != null ? `（${paxLabel} × $${perHead}）` : ''}`
+                        : `Special-day surcharge${perHead != null ? ` (${paxLabel} × $${perHead})` : ''}`}
+                      value={`HK$${peakTotal.toLocaleString()}`}
+                      highlight="amber"
+                    />
+                  )}
+                </>
+              );
+            })()}
             {booking.addOns && booking.addOns.length > 0 && (() => {
               // Render each add-on with its individual calculation +
               // amount, NOT just the name. Heidi's spec: "依張單，
@@ -2377,7 +2410,7 @@ export default function AdminBookingDetailPage() {
                     booking.addOns,
                     booking.childCount ?? 0,
                     resolvePeakRule(bookingPeakCfg, booking.venueId)?.surchargePerHead || 0,
-                    peakSurchargeOverrideOf(booking),
+                    peakSurchargeLockOf(booking, bookingVenue),
                     undefined,
                     booking.date,
                   ).breakdown.slice(1) // drop venue rental — already in 小計 below
@@ -2513,7 +2546,16 @@ export default function AdminBookingDetailPage() {
               />
             )}
             <Row label={locale === 'zh' ? '可退按金' : 'Refundable deposit'} value={`HK$${(booking.pricing.securityDeposit ?? 0).toLocaleString()}`} />
-            <Row label={locale === 'zh' ? '扣費前可退餘額（含多付）' : 'Refundable credit before deductions'} value={`HK$${depositSettlementAmounts(booking).available.toLocaleString()}`} />
+            {/* Before 按金結算 the deposit is the contractual figure plus any
+              * genuine overpayment — an unpaid 尾數 is chased in full, never
+              * netted off the deposit (Heidi 2026-12-10, #D8v6SymJ showed
+              * 2,000 − 185 = 1,815 as if the added adult came out of the
+              * deposit). After settlement the credit really is what was
+              * received minus what was consumed. */}
+            <Row
+              label={locale === 'zh' ? '扣費前可退餘額（含多付）' : 'Refundable credit before deductions'}
+              value={`HK$${(isDepositSettled(booking) ? depositSettlementAmounts(booking).available : heldDepositCredit(booking)).toLocaleString()}`}
+            />
             {(() => {
               const grandTotal =
                 computeGrandTotal(booking);
@@ -3546,6 +3588,19 @@ function DepositSettlement(props: DepositSettlementProps) {
             </div>
           )}
 
+          {/* An unpaid 尾數 at settlement time would be absorbed by the
+            * deposit silently (refund = received − consumed − deductions).
+            * Say so, and ask for it to be collected first (Heidi 2026-12-10). */}
+          {!alreadySettled && amountOwed(booking) > 0 && (
+            <div className="bg-rose-50 border border-rose-200 rounded-xl px-3 py-2 flex items-start gap-1.5">
+              <AlertCircle size={12} className="text-rose-600 mt-0.5 shrink-0" />
+              <p className="text-xs text-rose-800">
+                {locale === 'zh'
+                  ? `客人仍欠尾數 HK$${amountOwed(booking).toLocaleString()}，請先追收。如果未收就結算，呢筆會由可退餘額扣走（可退 HK$${heldDepositCredit(booking).toLocaleString()} 會變成 HK$${depositSettlementAmounts(booking).available.toLocaleString()}）。`
+                  : `The customer still owes HK$${amountOwed(booking).toLocaleString()}. Collect it first: settling now takes it out of the refundable credit (HK$${heldDepositCredit(booking).toLocaleString()} → HK$${depositSettlementAmounts(booking).available.toLocaleString()}).`}
+              </p>
+            </div>
+          )}
           <div className="bg-cream/60 rounded-xl p-3 text-sm">
             <p className="text-xs text-ink-soft">{locale === 'zh' ? '可退餘額（按金及多付）' : 'Refundable credit (deposit and overpayment)'}</p>
             <p className="text-xl font-bold">HK${securityDeposit.toLocaleString()}</p>

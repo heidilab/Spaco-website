@@ -485,6 +485,9 @@ export async function POST(req: NextRequest) {
         pricing: sanitizedPricing,      // server-recomputed
         ...(draftSurchargeOverride !== null ? { peakSurchargeOverride: draftSurchargeOverride } : {}),
         ...(draftPerHeadOverride !== null ? { peakSurchargePerHeadOverride: draftPerHeadOverride } : {}),
+        // The $/位 特別日子附加費 in force today, locked onto the booking: a
+        // later change to this date's setting is for new bookings only.
+        peakSurchargePerHeadApplied: peakRule?.surchargePerHead || 0,
         status: 'awaiting_payment',     // forced — never client 'confirmed'
         paymentMethod: rest.paymentMethod ?? null,
         receiptUrl: null,

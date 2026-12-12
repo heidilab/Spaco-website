@@ -217,6 +217,20 @@ export function depositSettlementAmounts(booking: MoneyBooking, deductions = 0):
   };
 }
 
+/**
+ * What the customer has on deposit BEFORE 按金結算: the contractual
+ * refundable deposit plus any genuine overpayment (paid add-on later
+ * removed). An unpaid 尾數 is NOT netted off here — it is chased in full
+ * (amountOwed) and the deposit is only touched at settlement, after the
+ * event (Heidi 2026-12-10). depositSettlementAmounts stays the settlement
+ * arithmetic (received − consumed), which is what a refund can really be.
+ */
+export function heldDepositCredit(booking: MoneyBooking): number {
+  const deposit = Math.max(0, booking.pricing?.securityDeposit || 0);
+  const overpaid = Math.max(0, paidBase(booking) - computeGrandTotal(booking));
+  return Math.round((deposit + overpaid) * 100) / 100;
+}
+
 /** Total 1.5% card surcharge the customer paid on top of the bill. */
 export function surchargePaid(booking: MoneyBooking): number {
   return (booking.payments || []).reduce((s, p) => s + (p.cardSurcharge || 0), 0);

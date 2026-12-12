@@ -9,6 +9,8 @@ import { slotClashes, clashesNeedingConfirmation, type ClashSlot, type DirectBoo
 import { getVenueByIdServer, venuesSharingSpaceServer } from '@/lib/venueRegistryServer';
 import { gcalEventTitle } from '@/lib/googleCalendar';
 import { earlySetupHoursOf, setupWindowStart } from '@/lib/earlySetup';
+import { getPeakDayAdmin } from '@/lib/peakDaysAdmin';
+import { resolvePeakRule } from '@/lib/peakDayRules';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -146,6 +148,10 @@ export async function POST(req: NextRequest) {
   let clashes: DirectBookingClash[] = [];
   try {
     let bookingId!: string;
+    // The $/位 特別日子附加費 in force today, locked onto the booking so a
+    // later change to this date's setting never re-prices it (new bookings
+    // only). Staff's typed rate (peakSurchargePerHeadOverride) still wins.
+    const peakAppliedPerHead = resolvePeakRule(await getPeakDayAdmin(String(date)).catch(() => null), String(venueId))?.surchargePerHead || 0;
     await adminDb.runTransaction(async (t) => {
       const lockRefs = lockDates.map((d) =>
         adminDb.collection('_venue_booking_locks').doc(`${lockKey}_${d}`));
@@ -212,6 +218,7 @@ export async function POST(req: NextRequest) {
         createdVia: 'admin-direct',
       ...(typeof peakSurchargeOverride === 'number' ? { peakSurchargeOverride: Math.max(0, peakSurchargeOverride) } : {}),
       ...(typeof peakSurchargePerHeadOverride === 'number' ? { peakSurchargePerHeadOverride: Math.max(0, peakSurchargePerHeadOverride) } : {}),
+        peakSurchargePerHeadApplied: peakAppliedPerHead,
       ...(isAirbnb === true ? { isAirbnb: true } : {}),
       ...(isCommercial === true ? { isCommercial: true } : {}),
         createdBy: gate.uid,

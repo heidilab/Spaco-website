@@ -19,7 +19,7 @@ import { adminApiFetch } from './adminApiFetch';
 import { BookingRecord, BlockedSlot, BusinessDocument, DocumentType, DocumentRevision, CalendarEvent, AddOnOptions, PromoCode } from '@/types';
 import { venuesSharingSpace, getVenueById } from './venues';
 import { loadAllVenues, conflictIdsFor } from './venueRegistry';
-import { calculatePricing, peakSurchargeOverrideOf, calculateDeposit, fixedRentOf, venueDrinksIncluded, stampAddOnPrices,
+import { calculatePricing, peakSurchargeLockOf, calculateDeposit, fixedRentOf, venueDrinksIncluded, stampAddOnPrices,
 } from './pricing';
 import { getPeakDay } from './peakDays';
 import { adminDiscountAmount, computeBalanceDue } from '@/lib/bookingMoney';
@@ -310,6 +310,11 @@ export async function updateBookingDateTime(
   if (!venueForPricing && !booking.packageSlug) {
     throw new Error(`VENUE_NOT_FOUND:${targetVenueId}`);
   }
+  // 特別日子附加費 is locked at the rate the booking was made with; when the
+  // venue moves, that rate is read back against the ORIGINAL venue.
+  const originalVenue = venueChanged
+    ? ((await loadAllVenues()).find((v) => v.id === booking.venueId) ?? getVenueById(booking.venueId))
+    : venueForPricing;
   if (booking.promoCodeId && (venueChanged || next.date !== booking.date || endDate !== (booking.endDate || booking.date))) {
     const promoSnap = await getDoc(doc(db, 'promo_codes', booking.promoCodeId));
     if (promoSnap.exists() && promoEligibilityReason(promoSnap.data() as PromoCode, {venueId:targetVenueId,date:next.date,endDate,packageSlug:booking.packageSlug})) {
@@ -553,7 +558,7 @@ export async function updateBookingDateTime(
         addOns,
         children,
         peakRule?.surchargePerHead || 0,
-        peakSurchargeOverrideOf(booking),
+        peakSurchargeLockOf(booking, originalVenue),
         // 商業租場: the agreed rent stays; only add-ons follow the formula.
         // (Changing it = editing 消費小計, which folds into baseCharge.)
         fixedRentOf(booking),
